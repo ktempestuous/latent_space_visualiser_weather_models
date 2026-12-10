@@ -8,6 +8,7 @@
 # ERA5 variable/level) and cache results.
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -19,6 +20,10 @@ import xarray as xr
 from app_config import STRUCTURES
 
 LEVEL_DIMS = ("plev", "level", "lev", "pressure_level")
+
+# The netCDF/HDF5 libraries are not thread-safe, and Streamlit serves sessions in
+# threads: every netCDF access goes through this lock.
+NETCDF_LOCK = threading.RLock()
 
 
 # =========================================================
@@ -165,7 +170,8 @@ def era5_path(model_cfg, time):
 @st.cache_resource(show_spinner=False, max_entries=32)
 def _open_era5(path):
     """Open an ERA5 file lazily (data is only read when selected)."""
-    return xr.open_dataset(path)
+    with NETCDF_LOCK:
+        return xr.open_dataset(path)
 
 
 def _select_time(ds, time, path):
@@ -206,14 +212,15 @@ def era5_variables(model_cfg, time):
     Variables available at `time`.
     Returns: dict {var: (level_dim or None, levels array or None)}
     """
-    ds = _era5_at(model_cfg, time)
-    out = {}
-    for var, da in ds.data_vars.items():
-        if not {"lat", "lon"} <= set(da.dims):
-            continue
-        ldim = level_dim(da)
-        out[var] = (ldim, None if ldim is None else ds[ldim].values)
-    return out
+    with NETCDF_LOCK:
+        ds = _era5_at(model_cfg, time)
+        out = {}
+        for var, da in ds.data_vars.items():
+            if not {"lat", "lon"} <= set(da.dims):
+                continue
+            ldim = level_dim(da)
+            out[var] = (ldim, None if ldim is None else ds[ldim].values)
+        return out
 
 
 @st.cache_data(show_spinner=False, max_entries=256)
@@ -222,20 +229,21 @@ def load_era5_field(model_cfg, time, var, level=None):
     One ERA5 field at one time.
     Returns: dict with "data" (lat, lon), "lat", "lon", "units", "long_name"
     """
-    ds = _era5_at(model_cfg, time)
-    da = ds[var]
-    ldim = level_dim(da)
-    if ldim is not None:
-        if level is None:
-            raise ValueError(f"{var} has levels ({ldim}); please choose one")
-        da = da.sel({ldim: level})
-    return {
-        "data": np.asarray(da.values, dtype=np.float32),
-        "lat": ds["lat"].values,
-        "lon": ds["lon"].values,
-        "units": da.attrs.get("units", ""),
-        "long_name": da.attrs.get("long_name", var),
-    }
+    with NETCDF_LOCK:
+        ds = _era5_at(model_cfg, time)
+        da = ds[var]
+        ldim = level_dim(da)
+        if ldim is not None:
+            if level is None:
+                raise ValueError(f"{var} has levels ({ldim}); please choose one")
+            da = da.sel({ldim: level})
+        return {
+            "data": np.asarray(da.values, dtype=np.float32),
+            "lat": ds["lat"].values,
+            "lon": ds["lon"].values,
+            "units": da.attrs.get("units", ""),
+            "long_name": da.attrs.get("long_name", var),
+        }
 
 
 def load_era5_pair(model_cfg, flt_time, var, level=None, hours=6):
@@ -249,26 +257,25 @@ def load_era5_pair(model_cfg, flt_time, var, level=None, hours=6):
     return {**fit, "fit": fit["data"], "flt": flt["data"], "residual": flt["data"] - fit["data"]}
 
 
-def load_era5_series(model_cfg, times, var, level=None, progress=None, max_workers=8):
-    """One ERA5 field at many times, loaded in parallel: (n_times, lat, lon)."""
+def load_era5_series(model_cfg, times, var, level=None, progress=None):
+    """
+    One ERA5 field at many times: (n_times, lat, lon).
+    Read one file after the other (netCDF/HDF5 is not thread-safe).
+    """
     times = list(times)
-    out = [None] * len(times)
-    n_done = 0
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {pool.submit(_era5_field_uncached, model_cfg, t, var, level): i for i, t in enumerate(times)}
-        for future in futures:
-            out[futures[future]] = future.result()
-            n_done += 1
-            if progress is not None:
-                progress(n_done, len(times))
+    out = []
+    for i, t in enumerate(times):
+        out.append(_era5_field_uncached(model_cfg, t, var, level))
+        if progress is not None:
+            progress(i + 1, len(times))
     return np.stack(out, axis=0)
 
 
 def _era5_field_uncached(model_cfg, time, var, level):
-    """Thread-safe, uncached variant of load_era5_field returning only the data."""
+    """Uncached variant of load_era5_field returning only the data."""
     path = era5_path(model_cfg, time)
     _check_exists(path, time)
-    with xr.open_dataset(path) as ds:
+    with NETCDF_LOCK, xr.open_dataset(path) as ds:
         da = _select_time(ds, time, path)[var]
         ldim = level_dim(da)
         if ldim is not None:

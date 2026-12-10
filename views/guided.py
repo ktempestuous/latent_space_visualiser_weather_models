@@ -19,9 +19,19 @@ from analysis import (
     reference_vector,
     top_channels,
 )
-from data_loading import load_era5_pair, load_latent_step, load_latents
+from data_loading import load_era5_field, load_era5_pair, load_era5_series, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
-from ui_components import build_pdf, clear_figures, map_picker, section, show_figure, tip
+from ui_components import (
+    build_pdf,
+    clear_figures,
+    explain,
+    map_picker,
+    section,
+    series_vlim,
+    show_figure,
+    time_viewer,
+    tip,
+)
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
 EXPORT_ORDER = (
@@ -42,7 +52,8 @@ def status():
     ]
 
 
-STEP_FIGURES = {3: ["fig_line", "fig_hist_top", "fig_latents_"], 4: ["fig_S_c"], 5: ["fig_pca_"]}
+STEP_FIGURES = {3: ["fig_line", "fig_hist_top", "fig_latents_", "fig_series_"], 4: ["fig_S_c", "fig_track"],
+                5: ["fig_pca_", "fig_eof"]}
 
 
 def reset_after(step):
@@ -63,18 +74,32 @@ def render(ctx):
     if not ss.get("era5_ready", False):
         st.info("Choose a model and forecast time in the sidebar, then press **Load data**.")
         return
-    st.success(f"Loaded {ctx['model_cfg']['label']} at {ss['selected_flt_time']:%Y-%m-%d %H:%M} UTC.")
+    series = ctx["series"]
+    if series:
+        times = series["times"]
+        st.success(f"Loaded {ctx['model_cfg']['label']}: {len(times)} times from {times[0]:%Y-%m-%d %H} to "
+                   f"{times[-1]:%Y-%m-%d %H} UTC at processor step {series['step']}.")
+    else:
+        st.success(f"Loaded {ctx['model_cfg']['label']} at {ss['selected_flt_time']:%Y-%m-%d %H:%M} UTC.")
     st.divider()
 
-    region = _step2(ctx)
+    region = _step2_series(ctx) if series else _step2(ctx)
     st.divider()
     if ss.get("location_ready", False):
-        _step3(ctx, region)
+        if series:
+            _step3_series(ctx, region)
+        else:
+            _step3(ctx, region)
         st.divider()
     if ss.get("step3_done", False):
-        _step4(ctx)
-        st.divider()
-        _step5(ctx)
+        if series:
+            _step4_series(ctx)
+            st.divider()
+            _step5_series(ctx)
+        else:
+            _step4(ctx)
+            st.divider()
+            _step5(ctx)
 
 
 # ---------------------------------------------------------
@@ -394,3 +419,150 @@ def _download_report(ctx, include_pca, key):
     if ss.get(f"pdf_{key}"):
         st.download_button("Download PDF report", ss[f"pdf_{key}"], file_name="latent_space_report.pdf",
                            mime="application/pdf", key=f"download_{key}_pdf")
+
+
+# =========================================================
+# Time series versions of the steps
+# =========================================================
+
+def era5_series(ctx, var, level):
+    """ERA5 field at every series time and at 6 h earlier, plus the residual (cached per variable)."""
+    ss = st.session_state
+    cfg, series = ctx["model_cfg"], ctx["series"]
+    key = (series["id"], var, level)
+    cached = ss.get("_era5_series")
+    if cached is None or cached[0] != key:
+        times = series["times"]
+        fit_times = [t - pd.Timedelta(hours=6) for t in times]
+        needed = sorted(set(times) | set(fit_times))
+        bar = st.progress(0.0, text="Loading ERA5 time series...")
+        stack = load_era5_series(cfg, needed, var, level,
+                                 progress=lambda d, n: bar.progress(d / n, text=f"Loading ERA5 time series... {d}/{n}"))
+        bar.empty()
+        pos = {t: i for i, t in enumerate(needed)}
+        flt = stack[[pos[t] for t in times]]
+        fit = stack[[pos[t] for t in fit_times]]
+        meta = load_era5_field(cfg, times[0], var, level)
+        ss["_era5_series"] = (key, {"flt": flt, "fit": fit, "residual": flt - fit,
+                                    "lat": meta["lat"], "lon": meta["lon"], "units": meta["units"]})
+    return ss["_era5_series"][1]
+
+
+def _step2_series(ctx):
+    ss = st.session_state
+    cfg, style, series = ctx["model_cfg"], ctx["style"], ctx["series"]
+    times = series["times"]
+    section("Step 2: Select location", "step2")
+
+    var, level, ldim = _variable_and_level(ss["era5_vars"])
+    era = era5_series(ctx, var, level)
+    lat0, lon0, radius, region = map_picker(
+        ctx["mesh_lat"], ctx["mesh_lon"], key="overlay",
+        field={"data": era["fit"][0], "lat": era["lat"], "lon": era["lon"]},
+    )
+    circle = geodesic_circle(lat0, lon0, radius)
+    ss["circle"] = circle
+
+    explain("series_viewer")
+    fixed = ss.get("series_fixed_scale", True)
+    level_txt = f", {ldim}={level:g}" if level is not None else ""
+    units = f" [{era['units']}]" if era["units"] else ""
+    vl_fit = series_vlim(era["fit"], centred=False) if fixed else None
+    vl_res = series_vlim(era["residual"], centred=True) if fixed else None
+    sig = (series["id"], var, level, lat0, lon0, radius, style, fixed)
+    col1, col2 = st.columns(2)
+    with col1:
+        time_viewer("tv_era", times, lambda i: plot_map(
+            era["fit"][i], era["lat"], era["lon"], kind="field", style=style, circle=circle, vlim=vl_fit,
+            title=f"ERA5 {var}{level_txt} at initialisation ({times[i] - pd.Timedelta(hours=6):%Y-%m-%d %H UTC})",
+            cbar_label=f"{var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]), sig)
+    with col2:
+        time_viewer("tv_res", times, lambda i: plot_map(
+            era["residual"][i], era["lat"], era["lon"], kind="residual", style=style, circle=circle, vlim=vl_res,
+            title=f"6 h change of {var}{level_txt} (forecast time {times[i]:%Y-%m-%d %H UTC})",
+            cbar_label=f"Δ {var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]), sig)
+
+    ss["export_meta_region"] = {"selected_var": var, "selected_level_value": level}
+    if len(region) == 0:
+        st.warning("No mesh nodes inside the circle – enlarge the radius.")
+    if st.button("Use selected area", key="confirm_area_button", type="primary", disabled=len(region) == 0):
+        ss["location_ready"] = True
+        reset_after(2)
+    if ss.get("location_ready", False):
+        st.info("Area selected. Ready to extract latent data.")
+    return region
+
+
+SERIES_RANKING = {"first": "at the first time", "all": "over the whole series"}
+REGION_STATS = {"max": "maximum |value| in region", "mean": "mean over region"}
+
+
+def region_series(latent_region, channel, stat):
+    """Region statistic of one channel over time: latent_region (times, region nodes, D) -> (times,)."""
+    values = latent_region[:, :, channel]
+    return np.abs(values).max(axis=1) if stat == "max" else values.mean(axis=1)
+
+
+def _step3_series(ctx, region):
+    ss = st.session_state
+    style, series = ctx["style"], ctx["series"]
+    times, latents = series["times"], series["latents"]
+    section("Step 3: Extract latent data and first analysis", "step3")
+
+    ss.setdefault("series_rank", "first")
+    rank = st.radio("Choose the top channels", list(SERIES_RANKING), format_func=SERIES_RANKING.get,
+                    key="series_rank", horizontal=True,
+                    help="Rank channels by their activation in the region at the first time, or over all times.")
+    signature = (series["id"], float(ss["overlay_lat"]), float(ss["overlay_lon"]), float(ss["overlay_radius"]),
+                 int(ss["N_top"]), rank)
+    if st.button("Extract latent data", key="step3_button", type="primary"):
+        if ss.get("step3_signature") != signature or not ss.get("step3_done"):
+            reset_after(3)
+            latent_region = latents[:, region, :]  # (times, region nodes, D)
+            ranked = latent_region[0] if rank == "first" else latent_region.reshape(-1, latent_region.shape[-1])
+            ss.update(selected_nodes=region, latent_region_series=latent_region,
+                      top_channels_idx=top_channels(ranked, int(ss["N_top"])), step3_signature=signature)
+        ss["step3_done"] = True
+
+    if not ss.get("step3_done", False):
+        return
+    if ss.get("step3_signature") != signature:
+        st.warning("The region or settings changed – press **Extract latent data** again.")
+
+    top = [int(c) for c in ss["top_channels_idx"]]
+    latent_region = ss["latent_region_series"]
+    st.caption(f"{len(ss['selected_nodes'])} mesh nodes in the region · processor step {series['step']} · "
+               f"top channels: {', '.join(map(str, top))}")
+
+    explain("series_region")
+    ss.setdefault("series_region_stat", "max")
+    stat = st.radio("Region statistic", list(REGION_STATS), format_func=REGION_STATS.get,
+                    key="series_region_stat", horizontal=True)
+    show_figure("fig_series_lines", (ss["step3_signature"], stat, style), lambda: plot_lines(
+        times, {f"Channel {ch}": region_series(latent_region, ch, stat) for ch in top},
+        style=style, colors=ctx["colors"], x_is_time=True, xlabel="Forecast time (UTC)",
+        ylabel=f"Activation ({REGION_STATS[stat]})",
+        title=f"Top {len(top)} channels in the region over time (processor step {series['step']})",
+        figsize=(11, 4.5), dpi=ctx["dpi"]))
+
+    st.markdown("### Channel maps over time")
+    if ss.get("series_map_channel") not in top:
+        ss["series_map_channel"] = top[0]
+    ch = st.selectbox("Channel shown on the map", top, key="series_map_channel")
+    fixed = ss.get("series_fixed_scale", True)
+    vl = series_vlim(latents[:, :, ch], centred=True) if fixed else None
+    time_viewer("tv_channel", times, lambda i: plot_map(
+        latents[i, :, ch], ctx["mesh_lat"], ctx["mesh_lon"], kind="channel", style=style,
+        title=f"Latent channel {ch} at {times[i]:%Y-%m-%d %H UTC}", circle=ss["circle"], vlim=vl,
+        region_nodes=ss["selected_nodes"], cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+        (ss["step3_signature"], ch, style, fixed))
+
+
+def _step4_series(ctx):
+    section("Step 4: Cosine Similarity Analysis", "step4")
+    st.info("Cosine similarity over time (with feature tracking) follows in the next update.")
+
+
+def _step5_series(ctx):
+    section("Step 5: Principal Component Analysis", "step5")
+    st.info("PCA over time (EOF analysis) follows in the next update.")

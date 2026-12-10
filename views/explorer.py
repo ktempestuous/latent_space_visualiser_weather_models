@@ -11,7 +11,7 @@ import streamlit as st
 from analysis import fit_pca, geodesic_circle, nearest_node, node_top_channels, pca_loadings_table
 from data_loading import load_era5_field, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
-from ui_components import map_picker, section, show_figure, tip
+from ui_components import explain, map_picker, section, series_vlim, show_figure, time_viewer, tip
 
 N_POINT_CHANNELS = 10
 
@@ -33,8 +33,8 @@ def _sync(src, dst):
     st.session_state[dst] = st.session_state[src]
 
 
-def channel_controls(latent_dim, p_max, container=st):
-    """Channel slider + number box (kept in sync) and processor step slider."""
+def channel_controls(latent_dim, p_max, container=st, fixed_step=None):
+    """Channel slider + number box (kept in sync) and processor step slider (unless fixed_step)."""
     ss = st.session_state
     ss.setdefault("exp_step", p_max)
     ss.setdefault("exp_ch_slider", 0)
@@ -48,8 +48,21 @@ def channel_controls(latent_dim, p_max, container=st):
               args=("exp_ch_slider", "exp_ch_num"), help="Flick through the latent channels.")
     c2.number_input("Channel", 0, latent_dim - 1, key="exp_ch_num", on_change=_sync,
                     args=("exp_ch_num", "exp_ch_slider"), help="Type a channel number.")
+    if fixed_step is not None:
+        c3.markdown(f"Processor step **P = {fixed_step}**  \n(set in the sidebar before loading)")
+        return int(ss["exp_ch_slider"]), int(fixed_step)
     c3.slider("Processor step (P)", 0, p_max, key="exp_step", help=tip("proc_step"))
     return int(ss["exp_ch_slider"]), int(ss["exp_step"])
+
+
+def _point_table(df, channel):
+    """Clickable table of channels; selecting a row shows that channel."""
+    event = st.dataframe(df, hide_index=True, on_select="rerun", selection_mode="single-row",
+                         key="exp_point_table", height=230)
+    rows = event.selection.rows if event and event.selection else []
+    if rows and int(df["Channel"].iloc[rows[0]]) != channel:
+        st.session_state["exp_ch_pending"] = int(df["Channel"].iloc[rows[0]])
+        st.rerun()
 
 
 def _background_field(ctx):
@@ -79,6 +92,9 @@ def render(ctx):
     section("Channel explorer", "explorer_channel")
     if not ss.get("era5_ready", False):
         st.info("Choose a model and forecast time in the sidebar, then press **Load data**.")
+        return
+    if ctx["series"]:
+        _render_series(ctx)
         return
     t, translator = ss["selected_flt_time"], ss["use_translator"]
     st.success(f"Loaded {cfg['label']} at {t:%Y-%m-%d %H:%M} UTC.")
@@ -121,12 +137,7 @@ def render(ctx):
         idx, vals = node_top_channels(latent_p[node], N_POINT_CHANNELS)
         df = pd.DataFrame({"Channel": idx.astype(int), "Activation": np.round(vals, 3)})
         st.markdown(f"**Most active channels here** (step {step}) – click a row to show it:")
-        event = st.dataframe(df, hide_index=True, on_select="rerun", selection_mode="single-row",
-                             key="exp_point_table", height=230)
-        rows = event.selection.rows if event and event.selection else []
-        if rows and int(df["Channel"].iloc[rows[0]]) != channel:
-            ss["exp_ch_pending"] = int(df["Channel"].iloc[rows[0]])
-            st.rerun()
+        _point_table(df, channel)
 
     col_hist, col_stats = st.columns([3, 2])
     with col_hist:
@@ -187,3 +198,57 @@ def _pca(ctx, latent_p, step, region, circle):
                 circle=circle, cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]))
     st.markdown("### Top contributing latent channels per principal component")
     st.dataframe(ss["exp_pca_loadings"], hide_index=True)
+
+
+# =========================================================
+# Time series
+# =========================================================
+
+def _render_series(ctx):
+    ss = st.session_state
+    cfg, style, series = ctx["model_cfg"], ctx["style"], ctx["series"]
+    times, latents, step = series["times"], series["latents"], series["step"]
+    st.success(f"Loaded {cfg['label']}: {len(times)} times from {times[0]:%Y-%m-%d %H} to "
+               f"{times[-1]:%Y-%m-%d %H} UTC at processor step {step}.")
+
+    channel, _ = channel_controls(ctx["latent_dim"], cfg["latent"]["processor_step_max"], fixed_step=step)
+    use_region = st.toggle("Use a region around the clicked point (for PCA and region statistics)",
+                           key="exp_use_region")
+    field = _background_field(ctx)
+    lat0, lon0, radius, region = map_picker(ctx["mesh_lat"], ctx["mesh_lon"], key="exp_point",
+                                            field=field, show_radius=use_region, default=(40.0, -100.0, 10.0),
+                                            height=360)
+    node = nearest_node(ctx["mesh_lat"], ctx["mesh_lon"], lat0, lon0)
+    circle = geodesic_circle(lat0, lon0, radius) if use_region else None
+    point = ([float(ctx["mesh_lat"][node])], [float(ctx["mesh_lon"][node])])
+
+    explain("series_viewer")
+    fixed = ss.get("series_fixed_scale", True)
+    vl = series_vlim(latents[:, :, channel], centred=True) if fixed else None
+    col_map, col_point = st.columns([3, 2])
+    with col_map:
+        time_viewer("tv_exp_channel", times, lambda i: plot_map(
+            latents[i, :, channel], ctx["mesh_lat"], ctx["mesh_lon"], kind="channel", style=style,
+            title=f"Latent channel {channel}, P={step}, {times[i]:%Y-%m-%d %H UTC}", circle=circle, track=point,
+            vlim=vl, region_nodes=region if use_region else None, cbar_label="activation",
+            figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            (series["id"], channel, style, fixed, lat0, lon0, radius if use_region else None))
+        st.caption("★ marks the clicked point (nearest mesh node).")
+    with col_point:
+        st.markdown(f"**Clicked point:** {point[0][0]:.2f}°, {point[1][0]:.2f}° (node {node})")
+        lines = {"clicked point": latents[:, node, channel]}
+        if use_region and len(region):
+            lines["region mean"] = latents[:, region, channel].mean(axis=1)
+        show_figure("exp_series_point", (series["id"], channel, node, use_region, radius, style), lambda: plot_lines(
+            times, lines, style=style, colors=ctx["colors"], x_is_time=True, xlabel="Forecast time (UTC)",
+            ylabel="Activation", title=f"Channel {channel} over time", figsize=(6, 3.4), dpi=ctx["dpi"]),
+            export=False)
+        mean_abs = np.abs(latents[:, node, :]).mean(axis=0)
+        idx = np.argsort(mean_abs)[::-1][:N_POINT_CHANNELS]
+        df = pd.DataFrame({"Channel": idx.astype(int), "Mean |activation|": np.round(mean_abs[idx], 3)})
+        st.markdown("**Most active channels here over the series** – click a row to show it:")
+        _point_table(df, channel)
+
+    st.divider()
+    section("PCA", "explorer_pca")
+    st.info("PCA over time (EOF analysis) follows in the next update.")

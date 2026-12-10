@@ -10,12 +10,19 @@ st.set_page_config(page_title="AI weather model latent space visualiser", layout
 from PIL import Image  # noqa: E402
 
 from app_config import APP_DEFAULTS, MODELS  # noqa: E402
-from data_loading import available_times, era5_variables, expected_latent_files, mesh_latlon  # noqa: E402
-from explanations import APP_SUBTITLE, GLOSSARY, HOW_TO_USE  # noqa: E402
+from data_loading import (  # noqa: E402
+    available_times,
+    era5_variables,
+    expected_latent_files,
+    load_latent_series,
+    mesh_latlon,
+)
+from explanations import APP_SUBTITLE, GLOSSARY, HOW_TO_USE, SECTIONS  # noqa: E402
 from ui_components import (  # noqa: E402
     THEMES,
     apply_theme_css,
     clear_figures,
+    series_time_picker,
     single_time_picker,
     tip,
     top_controls,
@@ -59,7 +66,14 @@ with help_col.popover("ⓘ How to use", width="stretch"):
     st.markdown("#### Glossary")
     st.markdown(GLOSSARY)
 
-mode, time_mode, style = top_controls(modes=("guided", "explorer"), time_modes=("single",))
+# "Analyse this time on its own" (from a date viewer): switch to single time and load it
+pending_time = ss.pop("_pending_single_time", None)
+if pending_time is not None:
+    ss["time_mode"] = ss["_time_mode_last"] = "single"
+    ss["flt_date"], ss["flt_hour"] = pending_time.date(), pending_time.hour
+    ss["_auto_load"] = True
+
+mode, time_mode, style = top_controls(modes=("guided", "explorer"), time_modes=("single", "series"))
 
 # ---------------------------------------------------------
 # SIDEBAR: STEP 1 — MODEL, TIME, LOAD
@@ -77,39 +91,78 @@ if not all_times:
     )
     st.stop()
 
-selected_time = single_time_picker(all_times, key="flt")
+mesh_lat, mesh_lon = mesh_latlon(model_cfg["graph_coords_filepath"])
+p_max = model_cfg["latent"]["processor_step_max"]
+
+if time_mode == "single":
+    selected_time = single_time_picker(all_times, key="flt")
+    series_times = None
+else:
+    st.sidebar.markdown("**Time series**", help=SECTIONS["series_select"]["what"])
+    bytes_per_time = len(mesh_lat) * APP_DEFAULTS["latent_dim"] * 4
+    series_times = series_time_picker(all_times, bytes_per_time, key="series")
+    ss.setdefault("series_step", p_max)
+    st.sidebar.slider("Processor step for the series (P)", 0, p_max, key="series_step", help=tip("proc_step"))
+    ss.setdefault("series_fixed_scale", True)
+    st.sidebar.toggle("Same colour scale for all times", key="series_fixed_scale",
+                      help="Use one colour scale for every frame, so colours can be compared between times.")
+    selected_time = series_times[0] if series_times else None
+
 use_translator = st.sidebar.checkbox("Use translator", value=model_cfg["latent"]["use_translator_default"],
                                      key="use_translator_widget", help=tip("translator"))
 ss.setdefault("N_top", APP_DEFAULTS["default_n_top"])
 st.sidebar.slider("Number of top channels", min_value=3, max_value=18, step=3, key="N_top", help=tip("n_top"))
 
-if st.sidebar.button("Load data", type="primary"):
+
+def _reset_results():
     guided.reset_after(1)
     explorer.reset()
     clear_figures()
+    ss.pop("_frames", None)
+
+
+load_clicked = st.sidebar.button("Load data", type="primary", disabled=selected_time is None)
+if (load_clicked or ss.pop("_auto_load", False)) and selected_time is not None:
+    _reset_results()
     ss["selected_flt_time"] = selected_time
     ss["use_translator"] = use_translator
     ss["loaded_model"] = model_key
-    with st.spinner("Loading ERA5 data..."):
-        try:
+    ss["loaded_time_mode"] = time_mode
+    ss["series"] = None
+    try:
+        with st.spinner("Loading ERA5 data..."):
             ss["era5_vars"] = era5_variables(model_cfg, selected_time)
-            ss["era5_ready"] = True
-        except (FileNotFoundError, ValueError) as err:
-            ss["era5_ready"] = False
-            st.error(f"ERA5 data could not be loaded: {err}")
+        if time_mode == "series":
+            bar = st.progress(0.0, text="Loading latent time series...")
+            latents = load_latent_series(
+                model_cfg, series_times, int(ss["series_step"]), use_translator, APP_DEFAULTS["batch_num"],
+                progress=lambda done, total: bar.progress(done / total, text=f"Loading latent time series... {done}/{total}"),
+            )
+            bar.empty()
+            ss["series"] = {
+                "times": series_times,
+                "step": int(ss["series_step"]),
+                "latents": latents,  # (times, nodes, latent_dim)
+                "id": f"{model_key}|{series_times[0]}|{series_times[-1]}|{len(series_times)}|{ss['series_step']}|{use_translator}",
+            }
+        ss["era5_ready"] = True
+    except (FileNotFoundError, ValueError, KeyError) as err:
+        ss["era5_ready"] = False
+        st.error(f"Data could not be loaded: {err}")
 
-if ss.get("era5_ready") and ss.get("loaded_model") != model_key:
-    st.warning("You changed the model – press **Load data** to load it.")
+if ss.get("era5_ready") and (ss.get("loaded_model") != model_key or ss.get("loaded_time_mode") != time_mode):
+    what = "model" if ss.get("loaded_model") != model_key else "time mode"
+    st.warning(f"You changed the {what} – press **Load data** to load it.")
     ss["era5_ready"] = False
-    guided.reset_after(1)
-    explorer.reset()
+    _reset_results()
 
 # ---------------------------------------------------------
 # MAIN AREA
 # ---------------------------------------------------------
-mesh_lat, mesh_lon = mesh_latlon(model_cfg["graph_coords_filepath"])
 ctx = {
     "model_cfg": model_cfg,
+    "time_mode": time_mode,
+    "series": ss.get("series") if time_mode == "series" else None,
     "style": style,
     "theme": theme,
     "colors": theme["plot_cat"],

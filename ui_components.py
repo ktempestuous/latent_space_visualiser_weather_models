@@ -487,3 +487,149 @@ def map_picker(mesh_lat, mesh_lon, *, key="overlay", field=None, field_kind="fie
         st.rerun()
 
     return lat0, lon0, radius, region
+
+
+# =========================================================
+# Time series: time selection and date viewer
+# =========================================================
+
+SERIES_INTERVALS = {6: "6 hours", 12: "12 hours", 24: "1 day", 48: "2 days", 168: "1 week"}
+SERIES_MEMORY_LIMIT_GB = 6.0
+SERIES_MAX_FRAMES = 120
+
+
+def series_time_picker(all_times, bytes_per_time, key="series", container=None):
+    """
+    Start/end date and hour plus an interval; returns the list of selected times
+    (only times with data), limited by SERIES_MAX_FRAMES and a memory budget.
+    """
+    container = container or st.sidebar
+    ss = st.session_state
+    dates = sorted({t.date() for t in all_times})
+    for k, default in ((f"{key}_start", dates[0]), (f"{key}_end", dates[min(len(dates) - 1, 6)])):
+        if ss.get(k) is None or not (dates[0] <= ss[k] <= dates[-1]):
+            ss[k] = default
+    def _keep_end_after_start():
+        if ss[f"{key}_end"] < ss[f"{key}_start"]:
+            ss[f"{key}_end"] = min(ss[f"{key}_start"] + pd.Timedelta(days=3), dates[-1])
+
+    c1, c2 = container.columns(2)
+    start_d = c1.date_input("Start date", min_value=dates[0], max_value=dates[-1], key=f"{key}_start",
+                            on_change=_keep_end_after_start)
+    end_d = c2.date_input("End date", min_value=dates[0], max_value=dates[-1], key=f"{key}_end")
+    hours = sorted({t.hour for t in all_times})
+    if ss.get(f"{key}_hour") not in hours:
+        ss[f"{key}_hour"] = 12 if 12 in hours else hours[0]
+    start_h = c1.selectbox("Start hour (UTC)", hours, format_func=lambda h: f"{h:02d}:00", key=f"{key}_hour")
+    ss.setdefault(f"{key}_interval", 12)
+    interval = c2.selectbox("Every", list(SERIES_INTERVALS), format_func=SERIES_INTERVALS.get,
+                            key=f"{key}_interval", help="How often to take a time between start and end.")
+
+    start = pd.Timestamp(start_d.year, start_d.month, start_d.day, start_h, tz="UTC")
+    end = pd.Timestamp(end_d.year, end_d.month, end_d.day, 23, 59, tz="UTC")
+    available = set(all_times)
+    wanted = pd.date_range(start, end, freq=f"{interval}h")
+    times = [t for t in wanted if t in available]
+
+    max_by_memory = max(1, int(SERIES_MEMORY_LIMIT_GB * 1e9 // bytes_per_time))
+    limit = min(SERIES_MAX_FRAMES, max_by_memory)
+    if len(times) > limit:
+        container.warning(f"{len(times)} times selected – only the first {limit} are used "
+                          f"(limit {SERIES_MAX_FRAMES} times / {SERIES_MEMORY_LIMIT_GB:g} GB).")
+        times = times[:limit]
+    if not times:
+        container.error("No times with data in this range – change the dates.")
+    else:
+        missing = len(wanted) - len([t for t in wanted if t in available])
+        gb = len(times) * bytes_per_time / 1e9
+        container.caption(f"**{len(times)} times** selected ({times[0]:%Y-%m-%d %H} → {times[-1]:%Y-%m-%d %H} UTC)"
+                          f" · ≈ {gb:.1f} GB in memory" + (f" · {missing} times without data skipped" if missing else ""))
+    return times
+
+
+def _frame_cache(key, signature):
+    cache = st.session_state.setdefault("_frames", {})
+    if key not in cache or cache[key][0] != signature:
+        cache[key] = (signature, {})
+    return cache[key][1]
+
+
+def make_gif(pngs, duration_ms=700):
+    frames = [Image.open(io.BytesIO(p)).convert("RGB") for p in pngs]
+    frames = [f.convert("P", palette=Image.ADAPTIVE) for f in frames]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=duration_ms, loop=0)
+    return buf.getvalue()
+
+
+def time_viewer(key, times, frame_fig, signature, *, caption=None, allow_single=True):
+    """
+    Date viewer for a map that changes over time.
+
+    times:      list of Timestamps
+    frame_fig:  callable(i) -> matplotlib Figure for time index i
+    signature:  anything that identifies the content (frames are re-rendered when it changes)
+    Frames are rendered on demand and cached; flicking reruns only this viewer.
+    """
+    ss = st.session_state
+    n = len(times)
+    labels = [f"{t:%Y-%m-%d %H UTC}" for t in times]
+    frames = _frame_cache(key, signature)
+    idx_key, play_key = f"{key}_idx", f"{key}_playing"
+    if not isinstance(ss.get(idx_key), int) or not 0 <= ss[idx_key] < n:
+        ss[idx_key] = 0
+
+    def frame_png(i):
+        if i not in frames:
+            frames[i] = fig_to_png(frame_fig(i))
+        return frames[i]
+
+    def body():
+        playing = ss.get(play_key, False)
+        c_prev, c_play, c_next, c_slider = st.columns([0.6, 0.6, 0.6, 8])
+        if c_prev.button("◀", key=f"{key}_prev", help="Previous time"):
+            ss[idx_key] = (ss[idx_key] - 1) % n
+        if c_play.button("⏸" if playing else "▶", key=f"{key}_play", help="Play / pause"):
+            ss[play_key] = not playing
+            st.rerun()
+        if c_next.button("▶|", key=f"{key}_next", help="Next time"):
+            ss[idx_key] = (ss[idx_key] + 1) % n
+        if playing:
+            ss[idx_key] = (ss[idx_key] + 1) % n
+        c_slider.select_slider("Time", options=list(range(n)), format_func=labels.__getitem__, key=idx_key,
+                               label_visibility="collapsed")
+        st.image(frame_png(ss[idx_key]), caption=caption, width="stretch")
+
+    if ss.get(play_key, False):
+        st.fragment(run_every=0.9)(body)()
+    else:
+        st.fragment(body)()
+
+    c_gif, c_single = st.columns(2)
+    gif_key = f"{key}_gif"
+    if c_gif.button("Make GIF of all times", key=f"{key}_make_gif"):
+        bar = st.progress(0.0, text="Rendering frames...")
+        for i in range(n):
+            frame_png(i)
+            bar.progress((i + 1) / n, text=f"Rendering frames... {i + 1}/{n}")
+        bar.empty()
+        ss[gif_key] = (signature, make_gif([frames[i] for i in range(n)]))
+    if ss.get(gif_key) and ss[gif_key][0] == signature:
+        c_gif.download_button("Download GIF", ss[gif_key][1], file_name=f"{key}.gif", mime="image/gif",
+                              key=f"{key}_dl_gif")
+    if allow_single and c_single.button("Analyse this time on its own", key=f"{key}_single",
+                                        help="Switch to single-time mode at the time shown."):
+        open_single_time(times[ss[idx_key]])
+
+
+def open_single_time(t):
+    """Switch to single-time mode at time t and load it (applied at the start of the next run)."""
+    st.session_state["_pending_single_time"] = t
+    st.rerun()
+
+
+def series_vlim(stack, centred):
+    """Colour limits shared by all frames: |max| for centred quantities, (min, max) otherwise."""
+    if centred:
+        return float(np.nanmax(np.abs(stack)))
+    return float(np.nanmin(stack)), float(np.nanmax(stack))
