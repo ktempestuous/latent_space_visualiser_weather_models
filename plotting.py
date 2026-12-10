@@ -1,0 +1,330 @@
+# plotting.py
+#
+# All figures of the app, in two styles:
+#   "paper"    - the style of the publication (GitLab paper_plots branch):
+#                no axis ticks, slim rotated colourbars, no titles on ERA5 maps
+#   "detailed" - titles, lat/lon ticks, labelled colourbars, region statistics
+# Figures are returned as matplotlib Figures; fig_to_png() turns them into PNG
+# bytes and closes them (the app displays and caches PNGs).
+
+import io
+
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker as mticker  # noqa: E402
+import numpy as np  # noqa: E402
+from cartopy.mpl.ticker import LatitudeFormatter, LongitudeFormatter  # noqa: E402
+from matplotlib.colors import BoundaryNorm, ListedColormap, TwoSlopeNorm  # noqa: E402
+
+PLOT_STYLES = ("detailed", "paper")
+
+# Colour map per quantity (as in the paper)
+CMAPS = {
+    "field": "viridis",
+    "residual": "RdBu_r",
+    "channel": "PuOr_r",
+    "cosine": "PRGn",
+    "pca": "BrBG_r",
+    "correlation": "RdBu_r",
+    "cluster": "tab20",
+}
+
+# Quantities whose colour scale is centred on zero
+CENTRED = {"residual", "channel", "cosine", "pca", "correlation"}
+
+REFERENCE_NODE_COUNT = 10242  # GraphCast small mesh; marker size s=10 as in the paper
+
+
+def fig_to_png(fig, dpi=None):
+    """Render a figure to PNG bytes and close it."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi or fig.dpi, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# =========================================================
+# Building blocks
+# =========================================================
+
+def _new_map(figsize, dpi):
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi, subplot_kw={"projection": ccrs.PlateCarree()})
+    ax.set_global()
+    return fig, ax
+
+
+def _add_ticks(ax):
+    ax.set_xticks(np.arange(-180, 181, 60), crs=ccrs.PlateCarree())
+    ax.set_yticks(np.arange(-90, 91, 30), crs=ccrs.PlateCarree())
+    ax.xaxis.set_major_formatter(LongitudeFormatter())
+    ax.yaxis.set_major_formatter(LatitudeFormatter())
+    ax.tick_params(labelsize=10)
+
+
+def _style_colorbar_ticks(cbar):
+    cbar.ax.tick_params(labelsize=12, pad=4)
+    for tick in cbar.ax.get_yticklabels():
+        tick.set_rotation(30)
+        tick.set_ha("left")
+        tick.set_va("center")
+
+
+def _colorbar(fig, ax, mappable, *, centred, vmax=None, shrink=None, label=None):
+    kwargs = {"orientation": "vertical", "fraction": 0.03, "pad": 0.02}
+    if shrink is not None:
+        kwargs["shrink"] = shrink
+    cbar = fig.colorbar(mappable, ax=ax, **kwargs)
+    if centred and vmax:
+        cbar.set_ticks([-vmax, -vmax / 2, 0, vmax / 2, vmax])
+    else:
+        cbar.locator = mticker.MaxNLocator(4)
+        cbar.update_ticks()
+    _style_colorbar_ticks(cbar)
+    if label:
+        cbar.set_label(label, fontsize=11)
+    return cbar
+
+
+def _draw_circle(ax, circle, inner_lw):
+    """Region outline: white halo under a black line (as in the paper)."""
+    if circle is None:
+        return
+    lats, lons = circle
+    lons = np.where(np.asarray(lons) > 180, np.asarray(lons) - 360, lons)
+    # break the line where it crosses the dateline
+    lons = np.asarray(lons, dtype=float).copy()
+    jumps = np.where(np.abs(np.diff(lons)) > 180)[0]
+    lats = np.asarray(lats, dtype=float).copy()
+    if len(jumps):
+        lons = np.insert(lons, jumps + 1, np.nan)
+        lats = np.insert(lats, jumps + 1, np.nan)
+    ax.plot(lons, lats, color="white", linewidth=2, transform=ccrs.PlateCarree(), zorder=7)
+    ax.plot(lons, lats, color="black", linewidth=inner_lw, transform=ccrs.PlateCarree(), zorder=8)
+
+
+def _symmetric_vmax(values, vlim=None):
+    if vlim is not None:
+        return float(vlim)
+    vmax = float(np.nanmax(np.abs(values))) if np.size(values) else 0.0
+    return vmax if vmax > 0 and np.isfinite(vmax) else 1.0
+
+
+def _regular_grid_image(data, lat, lon):
+    """
+    Arrange a regular lat/lon field for imshow on a PlateCarree map:
+    longitudes rolled to [-180, 180), latitudes descending. Returns (image, extent).
+    """
+    lat = np.asarray(lat, dtype=float)
+    lon = np.asarray(lon, dtype=float)
+    lon_wrapped = (lon + 180) % 360 - 180
+    order = np.argsort(lon_wrapped)
+    data = np.asarray(data)[:, order]
+    lon_sorted = lon_wrapped[order]
+    if lat[0] < lat[-1]:
+        data = data[::-1]
+        lat = lat[::-1]
+    dlon = abs(lon_sorted[1] - lon_sorted[0])
+    dlat = abs(lat[1] - lat[0])
+    extent = [lon_sorted[0] - dlon / 2, lon_sorted[-1] + dlon / 2, lat[-1] - dlat / 2, lat[0] + dlat / 2]
+    return data, extent
+
+
+def _region_stats_text(values, region_values):
+    return (f"region: min {np.nanmin(region_values):.3g}, mean {np.nanmean(region_values):.3g}, "
+            f"max {np.nanmax(region_values):.3g}")
+
+
+# =========================================================
+# Maps
+# =========================================================
+
+def plot_map(
+    values,
+    lat,
+    lon,
+    *,
+    kind="field",
+    style="detailed",
+    title="",
+    cbar_label=None,
+    circle=None,
+    vlim=None,
+    region_nodes=None,
+    track=None,
+    highlight=None,
+    categories=None,
+    figsize=(11, 7),
+    dpi=100,
+):
+    """
+    Global map of either
+      - a regular lat/lon field: values (lat, lon), lat (nlat,), lon (nlon,)   [kind field/residual]
+      - values at mesh nodes:    values (nodes,), lat (nodes,), lon (nodes,)   [channel/cosine/pca/...]
+
+    kind:          quantity -> colour map and centring (see CMAPS / CENTRED)
+    style:         "paper" or "detailed"
+    circle:        (lats, lons) of the region outline
+    vlim:          fixed colour limit (|max| for centred kinds, (vmin, vmax) otherwise)
+    region_nodes:  indices of nodes in the region (detailed style: statistics)
+    track:         (lats, lons) of a path to draw (feature tracking)
+    highlight:     indices of nodes to emphasise (e.g. selected in an embedding)
+    categories:    number of categories for kind="cluster"
+    """
+    paper = style == "paper"
+    values = np.asarray(values)
+    gridded = values.ndim == 2
+    fig, ax = _new_map(figsize, dpi)
+    cmap = plt.get_cmap(CMAPS.get(kind, "viridis"))
+    centred = kind in CENTRED
+
+    if gridded:
+        ax.coastlines()
+        ax.add_feature(cfeature.BORDERS, linewidth=0.5)
+        image, extent = _regular_grid_image(values, lat, lon)
+        if centred:
+            vmax = _symmetric_vmax(values, vlim)
+            norm = TwoSlopeNorm(vmin=-vmax, vcenter=0, vmax=vmax)
+        else:
+            vmax = None
+            vmin_, vmax_ = vlim if vlim is not None else (np.nanmin(values), np.nanmax(values))
+            norm = plt.Normalize(vmin=vmin_, vmax=vmax_)
+        img = ax.imshow(image, extent=extent, origin="upper", cmap=cmap, norm=norm,
+                        transform=ccrs.PlateCarree(), interpolation="nearest", zorder=1)
+        if centred:
+            mappable = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+            mappable.set_array([])
+        else:
+            mappable = img
+        _colorbar(fig, ax, mappable, centred=centred, vmax=vmax, shrink=0.8,
+                  label=None if paper else cbar_label)
+        _draw_circle(ax, circle, inner_lw=1.5 if kind == "residual" else 1.25)
+        region_values = None
+    else:
+        ax.coastlines(linewidth=0.6, zorder=5)
+        ax.add_feature(cfeature.BORDERS, linewidth=0.5, zorder=6)
+        size = 10 * min(1.0, REFERENCE_NODE_COUNT / max(len(values), 1))
+        if kind == "cluster":
+            n_cat = categories or int(np.nanmax(values)) + 1
+            cmap = ListedColormap(plt.get_cmap(CMAPS["cluster"])(np.arange(n_cat) % 20))
+            norm = BoundaryNorm(np.arange(-0.5, n_cat + 0.5), n_cat)
+            ax.scatter(lon, lat, s=size, c=values, cmap=cmap, norm=norm, transform=ccrs.PlateCarree(), zorder=3)
+            cbar = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=norm), ax=ax,
+                                orientation="vertical", fraction=0.03, pad=0.02, ticks=np.arange(n_cat))
+            _style_colorbar_ticks(cbar)
+            if not paper:
+                cbar.set_label(cbar_label or "cluster", fontsize=11)
+        else:
+            if centred:
+                vmax = _symmetric_vmax(values, vlim)
+                norm = TwoSlopeNorm(vmin=-vmax, vcenter=0.0, vmax=vmax)
+            else:
+                vmax = None
+                vmin_, vmax_ = vlim if vlim is not None else (np.nanmin(values), np.nanmax(values))
+                norm = plt.Normalize(vmin=vmin_, vmax=vmax_)
+            colors = cmap(norm(values))
+            colors[:, -1] = 1.0  # fully opaque
+            ax.scatter(lon, lat, s=size, c=colors, transform=ccrs.PlateCarree(), zorder=3)
+            mappable = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+            mappable.set_array([])
+            _colorbar(fig, ax, mappable, centred=centred, vmax=vmax, label=None if paper else cbar_label)
+        if highlight is not None and len(highlight):
+            ax.scatter(np.asarray(lon)[highlight], np.asarray(lat)[highlight], s=size * 2.5,
+                       facecolors="none", edgecolors="black", linewidths=0.6,
+                       transform=ccrs.PlateCarree(), zorder=9)
+        _draw_circle(ax, circle, inner_lw=1.5)
+        region_values = None if region_nodes is None or not len(region_nodes) else values[region_nodes]
+
+    if track is not None:
+        t_lats, t_lons = track
+        ax.plot(t_lons, t_lats, color="black", linewidth=1.2, marker="o", markersize=3,
+                transform=ccrs.Geodetic(), zorder=10)
+        ax.plot(t_lons[0], t_lats[0], marker="*", markersize=10, color="gold",
+                markeredgecolor="black", transform=ccrs.PlateCarree(), zorder=11)
+
+    if paper:
+        # paper_plots style: no ticks; ERA5 maps without title
+        ax.set_title("" if gridded else title)
+    else:
+        _add_ticks(ax)
+        ax.set_title(title)
+        if region_values is not None and kind != "cluster":
+            ax.text(0.01, 0.02, _region_stats_text(values, region_values), transform=ax.transAxes,
+                    fontsize=9, bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none"}, zorder=12)
+    return fig
+
+
+# =========================================================
+# Line plots and histograms
+# =========================================================
+
+def plot_lines(x, series, *, style="detailed", title="", xlabel="", ylabel="", colors=None,
+               figsize=(7, 5), dpi=100, x_is_time=False, legend_title=None):
+    """series: dict label -> y values."""
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    colors = colors or plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    for i, (label, y) in enumerate(series.items()):
+        ax.plot(x, y, label=label, color=colors[i % len(colors)], linewidth=2)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if x_is_time:
+        fig.autofmt_xdate()
+    if style == "paper":
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.legend(fontsize=8, frameon=False, ncol=2, title=legend_title)
+    else:
+        ax.set_title(title)
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=9, title=legend_title)
+    fig.tight_layout()
+    return fig
+
+
+def plot_histograms(series, *, style="detailed", title="", xlabel="", ylabel="Density",
+                    colors=None, figsize=(7, 5), dpi=100):
+    """series: dict label -> values."""
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    colors = colors or plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    for i, (label, values) in enumerate(series.items()):
+        ax.hist(values, density=True, alpha=0.55, color=colors[i % len(colors)], label=label)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if style == "paper":
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.legend(fontsize=8, frameon=False, ncol=2)
+    else:
+        ax.set_title(title)
+        ax.legend(fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
+# =========================================================
+# Text page (PDF export)
+# =========================================================
+
+def text_page(lines, title=None):
+    fig, ax = plt.subplots(figsize=(8.27, 11.69))  # A4 portrait
+    ax.axis("off")
+    text = "\n".join(([title, ""] if title else []) + list(lines))
+    ax.text(0.03, 0.97, text, va="top", ha="left", fontsize=11, family="monospace")
+    return fig
+
+
+def dataframe_page(df, title="", max_rows=30, fontsize=8):
+    """Render a DataFrame as a figure (for the PDF export)."""
+    df_show = df.head(max_rows)
+    nrows, ncols = df_show.shape
+    fig, ax = plt.subplots(figsize=(min(11.5, max(8.0, 1.4 * ncols)), min(11.0, 1.2 + 0.35 * (nrows + 1))))
+    ax.axis("off")
+    if title:
+        ax.set_title(title, fontsize=11, pad=12)
+    table = ax.table(cellText=df_show.values, colLabels=df_show.columns, loc="center", cellLoc="center")
+    table.auto_set_font_size(False)
+    table.set_fontsize(fontsize)
+    table.scale(1, 1.2)
+    fig.tight_layout()
+    return fig
