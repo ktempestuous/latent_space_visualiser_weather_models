@@ -8,10 +8,11 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from analysis import fit_pca, geodesic_circle, nearest_node, node_top_channels, pca_loadings_table
+from analysis import fit_pca, geodesic_circle, nearest_node, node_top_channels, pca_loadings_table, top_channels
 from data_loading import load_era5_field, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
 from ui_components import explain, map_picker, section, series_vlim, show_figure, time_viewer, tip
+from views.embedding_view import embedding_section
 from views.series_tools import correlation_section, eof_section, persistence_section
 
 N_POINT_CHANNELS = 10
@@ -23,11 +24,16 @@ def status():
         ("Data", ss.get("era5_ready", False)),
         ("Channel map", ss.get("era5_ready", False)),
         ("PCA", ss.get("exp_pca_done", False)),
+        ("Embedding & clusters", ss.get("exp_emb_done", False)),
     ]
 
 
 def reset():
-    st.session_state["exp_pca_done"] = False
+    ss = st.session_state
+    ss["exp_pca_done"] = False
+    ss["exp_emb_done"] = False
+    ss.pop("exp_emb_state", None)
+    ss.pop("exp_eof", None)
 
 
 def _sync(src, dst):
@@ -157,6 +163,10 @@ def render(ctx):
 
     st.divider()
     _pca(ctx, latent_p, step, region if use_region else None, circle)
+    st.divider()
+    _embedding(ctx, latent_p[None], [t], step, region if use_region else None, circle,
+               pca=ss["exp_pca_scores"][None] if ss.get("exp_pca_done") else None,
+               pca_sig=("pca", ss.get("exp_pca_signature")), why="run PCA first")
 
 
 def _pca(ctx, latent_p, step, region, circle):
@@ -259,3 +269,27 @@ def _render_series(ctx):
     section("PCA over time (EOF analysis)", "explorer_pca")
     ss["exp_pca_done"] = eof_section(ctx, fit_nodes=region if use_region and len(region) else None,
                                      circle=circle, region=region if use_region else None, key="exp_eof")
+    st.divider()
+    eof = ss.get("exp_eof")
+    has_eof = bool(eof) and eof["signature"][0] == series["id"]
+    _embedding(ctx, latents, times, step, region if use_region else None, circle,
+               pca=eof["scores"] if has_eof else None, pca_sig=("eof", eof["signature"]) if has_eof else None,
+               why="run PCA over time first")
+
+
+def _embedding(ctx, latents, times, step, region, circle, pca, pca_sig, why):
+    ss = st.session_state
+    n_top = int(ss.get("N_top", 9))
+    first = latents[0] if region is None or not len(region) else latents[0][region]
+    top = [int(c) for c in top_channels(first, n_top)]
+    base = (ctx["model_cfg"]["key"], str(times[0]), len(times), step, ss.get("use_translator"),
+            None if region is None else hash(np.asarray(region).tobytes()))
+    sources = {
+        "pca": {"data": pca, "label": f"PCA scores (C = {pca.shape[-1]})" if pca is not None else "PCA scores",
+                "sig": pca_sig, "why": why},
+        "top": {"data": latents[:, :, top], "label": f"Top {len(top)} channels" + (" in region" if region is not None else ""),
+                "sig": ("top", base, tuple(top))},
+        "all": {"data": latents, "label": f"All {latents.shape[-1]} channels", "sig": ("all", base)},
+    }
+    ss["exp_emb_done"] = embedding_section(ctx, sources, latents, region=region, circle=circle, times=times,
+                                           key="exp_emb", title="Embedding & clusters")

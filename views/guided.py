@@ -32,6 +32,7 @@ from ui_components import (
     time_viewer,
     tip,
 )
+from views.embedding_view import embedding_section
 from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, tracking_section
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
@@ -50,6 +51,7 @@ def status():
         ("Latents", ss.get("step3_done", False)),
         ("Similarity", ss.get("step4_done", False)),
         ("PCA", ss.get("step5_done", False)),
+        ("Embedding & clusters", ss.get("emb_done", False)),
     ]
 
 
@@ -67,6 +69,9 @@ def reset_after(step):
         ss[f"step{s}_signature"] = None
         clear_figures(STEP_FIGURES[s])
         ss.pop(f"pdf_step{s}", None)
+    ss.pop("emb_state", None)
+    ss["emb_done"] = False
+    clear_figures(["fig_emb_"])
 
 
 def render(ctx):
@@ -101,6 +106,8 @@ def render(ctx):
             _step4(ctx)
             st.divider()
             _step5(ctx)
+        st.divider()
+        _step6(ctx)
 
 
 # ---------------------------------------------------------
@@ -556,3 +563,35 @@ def _step5_series(ctx):
     section("Step 5: PCA over time (EOF analysis)", "step5")
     ss["step5_done"] = eof_section(ctx, fit_nodes=ss["selected_nodes"], circle=ss["circle"],
                                    region=ss["selected_nodes"], key="eof")
+
+
+# ---------------------------------------------------------
+# Step 6: embedding & clusters (single time and time series)
+# ---------------------------------------------------------
+
+def _step6(ctx):
+    ss = st.session_state
+    top = [int(c) for c in ss["top_channels_idx"]]
+    series = ctx["series"]
+    if series:
+        latents, times, step = series["latents"], series["times"], series["step"]
+        eof = ss.get("eof")
+        pca = eof["scores"] if eof and eof["signature"][0] == series["id"] else None
+        pca_sig = None if pca is None else ("eof", eof["signature"])
+        why = "run Step 5 (PCA over time) first"
+    else:
+        step = int(ss.get("selected_proc_step", 10))
+        latents = full_latent_at_step(ctx, step)[None]
+        times = [ss["selected_flt_time"]]
+        pca = ss["X_pca_all"][None] if ss.get("step5_done") and "X_pca_all" in ss else None
+        pca_sig = ("pca", ss.get("step5_signature"))
+        why = "run Step 5 (PCA) first"
+    base = (ss.get("step3_signature"), step)
+    sources = {
+        "pca": {"data": pca, "label": f"PCA scores (C = {pca.shape[-1]})" if pca is not None else "PCA scores",
+                "sig": pca_sig, "why": why},
+        "top": {"data": latents[:, :, top], "label": f"Top {len(top)} channels", "sig": ("top", base)},
+        "all": {"data": latents, "label": f"All {latents.shape[-1]} channels", "sig": ("all", base)},
+    }
+    ss["emb_done"] = embedding_section(ctx, sources, latents, region=ss["selected_nodes"], circle=ss["circle"],
+                                       times=times, key="emb")

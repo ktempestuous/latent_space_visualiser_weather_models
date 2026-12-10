@@ -208,10 +208,14 @@ def plot_map(
         ax.add_feature(cfeature.BORDERS, linewidth=0.5, zorder=6)
         size = 10 * min(1.0, REFERENCE_NODE_COUNT / max(len(values), 1))
         if kind == "cluster":
-            n_cat = categories or int(np.nanmax(values)) + 1
-            cmap = ListedColormap(plt.get_cmap(CMAPS["cluster"])(np.arange(n_cat) % 20))
+            n_cat = categories or int(max(np.nanmax(values), 0)) + 1
+            cmap = ListedColormap(cluster_colors(n_cat))
             norm = BoundaryNorm(np.arange(-0.5, n_cat + 0.5), n_cat)
-            ax.scatter(lon, lat, s=size, c=values, cmap=cmap, norm=norm, transform=ccrs.PlateCarree(), zorder=3)
+            other = values < 0  # -1: noise (HDBSCAN), -2: not in the embedded sample
+            ax.scatter(np.asarray(lon)[other], np.asarray(lat)[other], s=size * 0.5, c="#d0d0d0",
+                       transform=ccrs.PlateCarree(), zorder=2)
+            ax.scatter(np.asarray(lon)[~other], np.asarray(lat)[~other], s=size, c=values[~other], cmap=cmap,
+                       norm=norm, transform=ccrs.PlateCarree(), zorder=3)
             cbar = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=norm), ax=ax,
                                 orientation="vertical", fraction=0.03, pad=0.02, ticks=np.arange(n_cat))
             _style_colorbar_ticks(cbar)
@@ -371,5 +375,56 @@ def plot_channel_scores(scores, highlight=(), *, style="detailed", title="", yla
     else:
         ax.set_title(title)
         ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    return fig
+
+
+# =========================================================
+# Embeddings
+# =========================================================
+
+def cluster_colors(n):
+    """Categorical colours shared by the maps and the embedding plots (tab20)."""
+    return [matplotlib.colors.to_hex(c) for c in plt.get_cmap("tab20")(np.arange(n) % 20)]
+
+
+def _scatter_embedding(ax, Y, labels, size):
+    labels = np.asarray(labels)
+    other = labels < 0
+    ax.scatter(Y[other, 0], Y[other, 1], s=size * 0.6, c="#d0d0d0", linewidths=0)
+    if (~other).any():
+        n_cat = int(labels[~other].max()) + 1
+        colors = np.array(cluster_colors(n_cat))[labels[~other]]
+        ax.scatter(Y[~other, 0], Y[~other, 1], s=size, c=colors, linewidths=0)
+
+
+def plot_embedding(Y, labels, *, style="detailed", title="", figsize=(6, 5), dpi=100):
+    """2-D embedding coloured by cluster label (static version, e.g. for export)."""
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    _scatter_embedding(ax, Y, labels, size=max(1.0, 3000 / max(len(Y), 1)))
+    if style == "paper":
+        ax.set_xticks([])
+        ax.set_yticks([])
+    else:
+        ax.set_title(title)
+        ax.set_xlabel("embedding dimension 1")
+        ax.set_ylabel("embedding dimension 2")
+    fig.tight_layout()
+    return fig
+
+
+def plot_embedding_grid(results, labels, *, style="detailed", dpi=100):
+    """results: dict method label -> (Y, subtitle). One panel per method, same cluster colours."""
+    n = len(results)
+    ncols = min(n, 2)
+    nrows = int(np.ceil(n / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6 * ncols, 5 * nrows), dpi=dpi, squeeze=False)
+    for ax, (name, (Y, subtitle)) in zip(axes.flat, results.items()):
+        _scatter_embedding(ax, Y, labels, size=max(1.0, 3000 / max(len(Y), 1)))
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_title(name if style == "paper" else f"{name}\n{subtitle}", fontsize=11)
+    for ax in list(axes.flat)[n:]:
+        ax.axis("off")
     fig.tight_layout()
     return fig
