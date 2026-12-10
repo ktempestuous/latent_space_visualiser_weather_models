@@ -1,0 +1,189 @@
+# views/explorer.py
+#
+# Channel explorer, single forecast time: pick a latent channel and processor
+# step, see it on the globe, click points to inspect them, and run PCA on the
+# whole globe or on a clicked region.
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from analysis import fit_pca, geodesic_circle, nearest_node, node_top_channels, pca_loadings_table
+from data_loading import load_era5_field, load_latent_step, load_latents
+from plotting import plot_histograms, plot_lines, plot_map
+from ui_components import map_picker, section, show_figure, tip
+
+N_POINT_CHANNELS = 10
+
+
+def status():
+    ss = st.session_state
+    return [
+        ("Data", ss.get("era5_ready", False)),
+        ("Channel map", ss.get("era5_ready", False)),
+        ("PCA", ss.get("exp_pca_done", False)),
+    ]
+
+
+def reset():
+    st.session_state["exp_pca_done"] = False
+
+
+def _sync(src, dst):
+    st.session_state[dst] = st.session_state[src]
+
+
+def channel_controls(latent_dim, p_max, container=st):
+    """Channel slider + number box (kept in sync) and processor step slider."""
+    ss = st.session_state
+    ss.setdefault("exp_step", p_max)
+    ss.setdefault("exp_ch_slider", 0)
+    pending = ss.pop("exp_ch_pending", None)
+    if pending is not None:
+        ss["exp_ch_slider"] = pending
+    ss["exp_ch_num"] = ss["exp_ch_slider"]
+
+    c1, c2, c3 = container.columns([3, 1, 2])
+    c1.slider("Latent channel", 0, latent_dim - 1, key="exp_ch_slider", on_change=_sync,
+              args=("exp_ch_slider", "exp_ch_num"), help="Flick through the latent channels.")
+    c2.number_input("Channel", 0, latent_dim - 1, key="exp_ch_num", on_change=_sync,
+                    args=("exp_ch_num", "exp_ch_slider"), help="Type a channel number.")
+    c3.slider("Processor step (P)", 0, p_max, key="exp_step", help=tip("proc_step"))
+    return int(ss["exp_ch_slider"]), int(ss["exp_step"])
+
+
+def _background_field(ctx):
+    """Optional ERA5 field under the clickable map (chosen in the sidebar)."""
+    ss = st.session_state
+    st.sidebar.markdown("## Map settings")
+    if not st.sidebar.toggle("Weather field on the clickable map", key="exp_bg_on", help=tip("show_field")):
+        return None
+    era5_vars = ss["era5_vars"]
+    if ss.get("exp_bg_var") not in era5_vars:
+        ss["exp_bg_var"] = "geopot" if "geopot" in era5_vars else next(iter(era5_vars))
+    var = st.sidebar.selectbox("Variable", list(era5_vars), key="exp_bg_var", help=tip("variable"))
+    ldim, levels = era5_vars[var]
+    level = None
+    if ldim is not None:
+        levels = [float(v) for v in levels]
+        if ss.get("exp_bg_level") not in levels:
+            ss["exp_bg_level"] = 500.0 if 500.0 in levels else levels[0]
+        level = st.sidebar.selectbox(f"{ldim}", levels, key="exp_bg_level", format_func=lambda v: f"{v:g}",
+                                     help=tip("level"))
+    return load_era5_field(ctx["model_cfg"], ss["selected_flt_time"], var, level)
+
+
+def render(ctx):
+    ss = st.session_state
+    cfg, style = ctx["model_cfg"], ctx["style"]
+    section("Channel explorer", "explorer_channel")
+    if not ss.get("era5_ready", False):
+        st.info("Choose a model and forecast time in the sidebar, then press **Load data**.")
+        return
+    t, translator = ss["selected_flt_time"], ss["use_translator"]
+    st.success(f"Loaded {cfg['label']} at {t:%Y-%m-%d %H:%M} UTC.")
+
+    p_max = cfg["latent"]["processor_step_max"]
+    channel, step = channel_controls(ctx["latent_dim"], p_max)
+    with st.spinner("Loading latent data..."):
+        latent_p = load_latent_step(cfg, t, step, translator, ctx["batch_num"])
+
+    # --- clickable map (point, optional region) ---
+    use_region = st.toggle("Use a region around the clicked point (for PCA and region statistics)",
+                           key="exp_use_region")
+    field = _background_field(ctx)
+    lat0, lon0, radius, region = map_picker(ctx["mesh_lat"], ctx["mesh_lon"], key="exp_point",
+                                            field=field, show_radius=use_region, default=(40.0, -100.0, 10.0),
+                                            height=360)
+    node = nearest_node(ctx["mesh_lat"], ctx["mesh_lon"], lat0, lon0)
+    circle = geodesic_circle(lat0, lon0, radius) if use_region else None
+    point = ([float(ctx["mesh_lat"][node])], [float(ctx["mesh_lon"][node])])
+
+    # --- channel map + point inspection ---
+    col_map, col_point = st.columns([3, 2])
+    with col_map:
+        sig = (cfg["key"], str(t), translator, channel, step, lat0, lon0, radius if use_region else None, style)
+        show_figure("exp_channel_map", sig, lambda: plot_map(
+            latent_p[:, channel], ctx["mesh_lat"], ctx["mesh_lon"], kind="channel", style=style,
+            title=f"Latent channel {channel}, processor step {step}, {t:%Y-%m-%d %H:%M} UTC",
+            circle=circle, track=point, region_nodes=region if use_region else None,
+            cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+        st.caption("★ marks the clicked point (nearest mesh node).")
+    with col_point:
+        st.markdown(f"**Clicked point:** {point[0][0]:.2f}°, {point[1][0]:.2f}° (node {node})")
+        with st.spinner("Loading all processor steps..."):
+            profile, steps = load_latents(cfg, t, nodes=[node], use_translator=translator,
+                                          batch_num=ctx["batch_num"])
+        show_figure("exp_point_profile", (cfg["key"], str(t), translator, node, channel, style), lambda: plot_lines(
+            steps, {f"Channel {channel}": profile[:, 0, channel]}, style=style, colors=ctx["colors"],
+            xlabel="Processor step", ylabel="Activation", title=f"Channel {channel} at the clicked point",
+            figsize=(6, 3.2), dpi=ctx["dpi"]), export=False)
+        idx, vals = node_top_channels(latent_p[node], N_POINT_CHANNELS)
+        df = pd.DataFrame({"Channel": idx.astype(int), "Activation": np.round(vals, 3)})
+        st.markdown(f"**Most active channels here** (step {step}) – click a row to show it:")
+        event = st.dataframe(df, hide_index=True, on_select="rerun", selection_mode="single-row",
+                             key="exp_point_table", height=230)
+        rows = event.selection.rows if event and event.selection else []
+        if rows and int(df["Channel"].iloc[rows[0]]) != channel:
+            ss["exp_ch_pending"] = int(df["Channel"].iloc[rows[0]])
+            st.rerun()
+
+    col_hist, col_stats = st.columns([3, 2])
+    with col_hist:
+        show_figure("exp_channel_hist", (cfg["key"], str(t), translator, channel, step, style), lambda: plot_histograms(
+            {f"Channel {channel}": latent_p[:, channel]}, style=style, colors=ctx["colors"],
+            xlabel="Latent value", title=f"Channel {channel} over the globe (step {step})",
+            figsize=(7, 3.2), dpi=ctx["dpi"]), export=False)
+    with col_stats:
+        values = latent_p[:, channel]
+        stats = {"Global mean": values.mean(), "Global std": values.std(), "Global min": values.min(),
+                 "Global max": values.max()}
+        if use_region and len(region):
+            stats.update({"Region mean": values[region].mean(), "Region max |value|": np.abs(values[region]).max()})
+        st.dataframe(pd.DataFrame({"Statistic": list(stats), "Value": [f"{v:.3g}" for v in stats.values()]}),
+                     hide_index=True)
+
+    st.divider()
+    _pca(ctx, latent_p, step, region if use_region else None, circle)
+
+
+def _pca(ctx, latent_p, step, region, circle):
+    ss = st.session_state
+    cfg, style = ctx["model_cfg"], ctx["style"]
+    section("PCA", "explorer_pca")
+    c1, c2 = st.columns([1, 3])
+    ss.setdefault("exp_n_pcs", 6)
+    n_pcs = c1.number_input("Number of PCs (C)", 2, 64, step=1, key="exp_n_pcs", help=tip("n_pcs"))
+    where = "the clicked region" if region is not None else "all mesh nodes"
+    c2.markdown(f"PCA is fitted on **{where}** at processor step {step}.")
+    if region is not None and len(region) == 0:
+        st.warning("The region contains no mesh nodes – enlarge it or switch the region off.")
+        return
+
+    signature = (cfg["key"], str(ss["selected_flt_time"]), ss["use_translator"], step, int(n_pcs),
+                 None if region is None else (ss["exp_point_lat"], ss["exp_point_lon"], ss["exp_point_radius"]))
+    if st.button("Do PCA", key="exp_pca_button", type="primary"):
+        try:
+            X_fit = latent_p if region is None else latent_p[region]
+            pca, scores, explained = fit_pca(X_fit, int(n_pcs), X_transform=latent_p)
+        except ValueError as err:
+            st.error(str(err))
+            return
+        ss.update(exp_pca=pca, exp_pca_scores=scores, exp_pca_explained=explained,
+                  exp_pca_loadings=pca_loadings_table(pca), exp_pca_signature=signature, exp_pca_done=True)
+
+    if not ss.get("exp_pca_done"):
+        return
+    if ss.get("exp_pca_signature") != signature:
+        st.warning("Settings changed – press **Do PCA** again to update.")
+
+    st.dataframe(ss["exp_pca_explained"], hide_index=True)
+    scores = ss["exp_pca_scores"]
+    cols = st.columns(3)
+    for pc in range(scores.shape[1]):
+        with cols[pc % 3]:
+            show_figure(f"exp_pca_{pc}", (ss["exp_pca_signature"], style, pc), lambda pc=pc: plot_map(
+                scores[:, pc], ctx["mesh_lat"], ctx["mesh_lon"], kind="pca", style=style, title=f"PC {pc}",
+                circle=circle, cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+    st.markdown("### Top contributing latent channels per principal component")
+    st.dataframe(ss["exp_pca_loadings"], hide_index=True)

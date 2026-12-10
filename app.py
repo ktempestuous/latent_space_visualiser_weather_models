@@ -21,7 +21,9 @@ from ui_components import (  # noqa: E402
     top_controls,
     workflow_status,
 )
-from views import guided  # noqa: E402
+from views import explorer, guided  # noqa: E402
+
+VIEWS = {"guided": guided, "explorer": explorer}
 
 Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
 
@@ -57,7 +59,7 @@ with help_col.popover("ⓘ How to use", width="stretch"):
     st.markdown("#### Glossary")
     st.markdown(GLOSSARY)
 
-mode, time_mode, style = top_controls(modes=("guided",), time_modes=("single",))
+mode, time_mode, style = top_controls(modes=("guided", "explorer"), time_modes=("single",))
 
 # ---------------------------------------------------------
 # SIDEBAR: STEP 1 — MODEL, TIME, LOAD
@@ -83,6 +85,7 @@ st.sidebar.slider("Number of top channels", min_value=3, max_value=18, step=3, k
 
 if st.sidebar.button("Load data", type="primary"):
     guided.reset_after(1)
+    explorer.reset()
     clear_figures()
     ss["selected_flt_time"] = selected_time
     ss["use_translator"] = use_translator
@@ -99,6 +102,7 @@ if ss.get("era5_ready") and ss.get("loaded_model") != model_key:
     st.warning("You changed the model – press **Load data** to load it.")
     ss["era5_ready"] = False
     guided.reset_after(1)
+    explorer.reset()
 
 # ---------------------------------------------------------
 # MAIN AREA
@@ -112,13 +116,15 @@ ctx = {
     "mesh_lat": mesh_lat,
     "mesh_lon": mesh_lon,
     "batch_num": APP_DEFAULTS["batch_num"],
+    "latent_dim": APP_DEFAULTS["latent_dim"],
     "figsize": APP_DEFAULTS["figsize"],
     "figsize_hist": APP_DEFAULTS["figsize_hist"],
     "dpi": APP_DEFAULTS["dpi"],
 }
 
-workflow_status(guided.status())
-guided.render(ctx)
+view = VIEWS[mode]
+workflow_status(view.status())
+view.render(ctx)
 
 # ---------------------------------------------------------
 # SIDEBAR: THEME (last, so the analysis settings stay on top)
