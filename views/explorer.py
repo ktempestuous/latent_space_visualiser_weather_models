@@ -12,6 +12,7 @@ from analysis import fit_pca, geodesic_circle, nearest_node, node_top_channels, 
 from data_loading import load_era5_field, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
 from ui_components import explain, map_picker, section, series_vlim, show_figure, time_viewer, tip
+from views.series_tools import correlation_section, eof_section, persistence_section
 
 N_POINT_CHANNELS = 10
 
@@ -250,5 +251,11 @@ def _render_series(ctx):
         _point_table(df, channel)
 
     st.divider()
-    section("PCA", "explorer_pca")
-    st.info("PCA over time (EOF analysis) follows in the next update.")
+    where = region if use_region and len(region) else np.array([node])
+    correlation_section(ctx, [channel], region=where, circle=circle, key="exp_corr")
+    st.divider()
+    persistence_section(ctx, [channel], None, key="exp_pers")
+    st.divider()
+    section("PCA over time (EOF analysis)", "explorer_pca")
+    ss["exp_pca_done"] = eof_section(ctx, fit_nodes=region if use_region and len(region) else None,
+                                     circle=circle, region=region if use_region else None, key="exp_eof")

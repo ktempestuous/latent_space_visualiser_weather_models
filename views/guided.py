@@ -19,7 +19,7 @@ from analysis import (
     reference_vector,
     top_channels,
 )
-from data_loading import load_era5_field, load_era5_pair, load_era5_series, load_latent_step, load_latents
+from data_loading import load_era5_pair, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
 from ui_components import (
     build_pdf,
@@ -32,6 +32,7 @@ from ui_components import (
     time_viewer,
     tip,
 )
+from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, tracking_section
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
 EXPORT_ORDER = (
@@ -425,29 +426,6 @@ def _download_report(ctx, include_pca, key):
 # Time series versions of the steps
 # =========================================================
 
-def era5_series(ctx, var, level):
-    """ERA5 field at every series time and at 6 h earlier, plus the residual (cached per variable)."""
-    ss = st.session_state
-    cfg, series = ctx["model_cfg"], ctx["series"]
-    key = (series["id"], var, level)
-    cached = ss.get("_era5_series")
-    if cached is None or cached[0] != key:
-        times = series["times"]
-        fit_times = [t - pd.Timedelta(hours=6) for t in times]
-        needed = sorted(set(times) | set(fit_times))
-        bar = st.progress(0.0, text="Loading ERA5 time series...")
-        stack = load_era5_series(cfg, needed, var, level,
-                                 progress=lambda d, n: bar.progress(d / n, text=f"Loading ERA5 time series... {d}/{n}"))
-        bar.empty()
-        pos = {t: i for i, t in enumerate(needed)}
-        flt = stack[[pos[t] for t in times]]
-        fit = stack[[pos[t] for t in fit_times]]
-        meta = load_era5_field(cfg, times[0], var, level)
-        ss["_era5_series"] = (key, {"flt": flt, "fit": fit, "residual": flt - fit,
-                                    "lat": meta["lat"], "lon": meta["lon"], "units": meta["units"]})
-    return ss["_era5_series"][1]
-
-
 def _step2_series(ctx):
     ss = st.session_state
     cfg, style, series = ctx["model_cfg"], ctx["style"], ctx["series"]
@@ -557,12 +535,24 @@ def _step3_series(ctx, region):
         region_nodes=ss["selected_nodes"], cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]),
         (ss["step3_signature"], ch, style, fixed))
 
+    st.divider()
+    persistence_section(ctx, top, latent_region, key="pers")
+    st.divider()
+    region_meta = ss.get("export_meta_region", {})
+    default_var = (region_meta.get("selected_var", "geopot"), region_meta.get("selected_level_value"))
+    correlation_section(ctx, top, region=ss["selected_nodes"], circle=ss["circle"], key="corr",
+                        default_var=default_var)
+
 
 def _step4_series(ctx):
-    section("Step 4: Cosine Similarity Analysis", "step4")
-    st.info("Cosine similarity over time (with feature tracking) follows in the next update.")
+    ss = st.session_state
+    section("Step 4: Cosine similarity over time – feature tracking", "step4")
+    ss["step4_done"] = tracking_section(ctx, ss["selected_nodes"], float(ss["overlay_lat"]),
+                                        float(ss["overlay_lon"]), ss["circle"], key="track")
 
 
 def _step5_series(ctx):
-    section("Step 5: Principal Component Analysis", "step5")
-    st.info("PCA over time (EOF analysis) follows in the next update.")
+    ss = st.session_state
+    section("Step 5: PCA over time (EOF analysis)", "step5")
+    ss["step5_done"] = eof_section(ctx, fit_nodes=ss["selected_nodes"], circle=ss["circle"],
+                                   region=ss["selected_nodes"], key="eof")

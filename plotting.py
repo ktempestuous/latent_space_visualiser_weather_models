@@ -328,3 +328,48 @@ def dataframe_page(df, title="", max_rows=30, fontsize=8):
     table.scale(1, 1.2)
     fig.tight_layout()
     return fig
+
+
+# =========================================================
+# Time series analysis plots
+# =========================================================
+
+def plot_heatmap(matrix, row_labels, col_labels, *, style="detailed", title="", cbar_label="",
+                 cmap="viridis_r", figsize=(11, 4), dpi=100, annotate=True):
+    """Matrix (rows x columns) as a heatmap, e.g. channel ranks over time."""
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    img = ax.imshow(matrix, aspect="auto", cmap=cmap, interpolation="nearest")
+    ax.set_yticks(range(len(row_labels)), labels=row_labels, fontsize=9)
+    step = max(1, len(col_labels) // 12)
+    ax.set_xticks(range(0, len(col_labels), step), labels=col_labels[::step], rotation=45, ha="right", fontsize=8)
+    if annotate and matrix.size <= 600:
+        for (r, c), v in np.ndenumerate(matrix):
+            ax.text(c, r, f"{v:g}", ha="center", va="center", fontsize=7,
+                    color="white" if v < np.nanmax(matrix) / 2 else "black")
+    cbar = fig.colorbar(img, ax=ax, fraction=0.03, pad=0.02)
+    if style != "paper":
+        ax.set_title(title)
+        cbar.set_label(cbar_label)
+    fig.tight_layout()
+    return fig
+
+
+def plot_channel_scores(scores, highlight=(), *, style="detailed", title="", ylabel="", figsize=(11, 3.5),
+                        dpi=100, color="#5E7F65", highlight_color="#8C6F5A"):
+    """One value per channel (e.g. dynamic score), highlighted channels marked."""
+    fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    channels = np.arange(len(scores))
+    ax.bar(channels, scores, width=1.0, color=color, alpha=0.6)
+    for ch in highlight:
+        ax.bar(ch, scores[ch], width=3.0, color=highlight_color)
+        ax.annotate(str(ch), (ch, scores[ch]), textcoords="offset points", xytext=(0, 3), ha="center", fontsize=8)
+    ax.set_xlim(-1, len(scores))
+    ax.set_xlabel("Latent channel")
+    ax.set_ylabel(ylabel)
+    if style == "paper":
+        ax.spines[["top", "right"]].set_visible(False)
+    else:
+        ax.set_title(title)
+        ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    return fig
