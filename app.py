@@ -10,7 +10,14 @@ from PIL import Image
 from matplotlib.backends.backend_pdf import PdfPages
 from sklearn.decomposition import PCA
 
-from app_config import *
+from app_config import APP_DEFAULTS, MODELS
+from data_loading import (
+    available_times,
+    era5_variables,
+    expected_latent_files,
+    load_era5_pair,
+    load_latents,
+)
 from utils import *
 
 Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
@@ -73,7 +80,6 @@ def _collect_export_metadata():
     md = {
         "selected_model": st.session_state.get("selected_model"),
         "model_label": model_cfg.get("label"),
-        "latent_label": model_cfg["latent"].get("label"),
         "selected_flt_time": str(st.session_state.get("selected_flt_time")),
         "year_flt": st.session_state.get("year_flt"),
         "month_flt": st.session_state.get("month_flt"),
@@ -108,7 +114,6 @@ def build_export_pdf_bytes(include_step5=False):
             "",
             f"Selected model: {md.get('selected_model')}",
             f"Model label: {md.get('model_label')}",
-            f"Latent label: {md.get('latent_label')}",
             "",
             f"Selected flt time: {md.get('selected_flt_time')}",
             f"Year / month / day / hour (flt): {md.get('year_flt')} / {md.get('month_flt')} / {md.get('day_flt')} / {md.get('hour_flt')}",
@@ -251,14 +256,16 @@ graph_coords_filepath = model_cfg["graph_coords_filepath"]
 
 # select timestep
 
-available_months = get_available_months(model_cfg)
+all_times = available_times(model_cfg)
 
-if not available_months:
+if not all_times:
     st.error(
         "No latent files found. Check paths.json and make sure latent_dir "
-        "contains files named like latent_mesh_step_<step>_<year>_<month>.npz"
+        f"contains files named like {expected_latent_files(model_cfg)}"
     )
     st.stop()
+
+available_months = sorted({(t.year, t.month) for t in all_times})
 
 years = sorted({y for y, m in available_months})
 selected_year = st.sidebar.selectbox("Select Year", years)
@@ -271,7 +278,7 @@ if not months:
 
 selected_month = st.sidebar.selectbox("Select Month", months, format_func=lambda m: month_name[m])
 
-times = get_available_times(selected_year, selected_month, model_cfg)
+times = [t for t in all_times if t.year == selected_year and t.month == selected_month]
 if len(times) == 0:
     st.error(f"No forecast times found for {selected_year}-{selected_month:02d}.")
     st.stop()
@@ -329,11 +336,9 @@ if st.sidebar.button("Load data"):
     st.session_state["hour_flt"] = hour_flt
     st.session_state["use_translator"] = use_translator
 
-    # Load ERA5 current + next (for residual plot) - cached
+    # Check ERA5 is available and list its variables (fields are loaded lazily in Step 2)
     st.write("Loading ERA5 data...")
-    ds_pair = load_era5_fit_and_flt(flt_time=selected_flt_time, model_cfg = model_cfg)
-
-    st.session_state["ds_pair"] = ds_pair
+    st.session_state["era5_vars"] = era5_variables(model_cfg, selected_flt_time)
     st.session_state["era5_ready"] = True
     st.success("ERA5 data loaded successfully.")
     st.info("Ready to select location.")
@@ -344,7 +349,7 @@ if st.sidebar.button("Load data"):
 # ---------------------------------------------------------
 if st.session_state.get("era5_ready", False):
 
-    ds_pair = st.session_state["ds_pair"]
+    era5_vars = st.session_state["era5_vars"]
     selected_flt_time = st.session_state["selected_flt_time"]
     section_card(
     "Step 2: Select location",
@@ -362,35 +367,19 @@ if st.session_state.get("era5_ready", False):
     )
 
     # Variable selection
-    all_vars = list(ds_pair.data_vars)
+    all_vars = list(era5_vars)
     st.sidebar.markdown("## Step 2 Settings")
     selected_var = st.sidebar.selectbox("Select variable", all_vars, key="selected_var")
 
-    var_da = ds_pair[selected_var]
-
-    # Time handling
-    if "time" in var_da.dims:
-        data_fit = var_da.isel(time=0)
-        data_flt = var_da.isel(time=1) 
-    else:
-        data_fit = var_da
-        data_flt = var_da
-
     # Level selection if exists
-    level_dim = None
-    for possible in ["plev", "level", "lev", "pressure_level"]:
-        if possible in data_fit.dims:
-            level_dim = possible
-            break
-
+    level_dim, levels = era5_vars[selected_var]
     if level_dim is not None:
-        levels = data_fit[level_dim].values
         selected_level_value = st.sidebar.selectbox(f"Select {level_dim}", levels, key="selected_level_value")
-        level_idx = int(np.where(levels == selected_level_value)[0][0])
-        data_fit = data_fit.isel({level_dim: level_idx})
-        data_flt = data_flt.isel({level_dim: level_idx})
     else:
         selected_level_value = None
+
+    era5_pair = load_era5_pair(model_cfg, selected_flt_time, selected_var, selected_level_value)
+    data_fit = era5_pair["fit"]
 
     # Time label
     fit_time = selected_flt_time - pd.Timedelta(hours=6)
@@ -424,7 +413,7 @@ if st.session_state.get("era5_ready", False):
     st.session_state["circ_lons"] = circ_lons
 
     # Residual = latent forcast timestep - fit.
-    data_residual = (data_flt - data_fit).values
+    data_residual = era5_pair["residual"]
     st.session_state["data_fit"] = data_fit
     st.session_state["data_residual"] = data_residual
 
@@ -436,9 +425,9 @@ if st.session_state.get("era5_ready", False):
             title += f", for {level_dim}={selected_level_value}"
 
         fig_era = plot_global_data_with_overlay(
-            data=data_fit.values,
-            lon=ds_pair["lon"].values,
-            lat=ds_pair["lat"].values,
+            data=data_fit,
+            lon=era5_pair["lon"],
+            lat=era5_pair["lat"],
             title=title,
             cbar_label=selected_var,
             figsize=figsize,
@@ -456,8 +445,8 @@ if st.session_state.get("era5_ready", False):
 
         fig_res = plot_global_residual_with_overlay(
             data=data_residual,
-            lon=ds_pair["lon"].values,
-            lat=ds_pair["lat"].values,
+            lon=era5_pair["lon"],
+            lat=era5_pair["lat"],
             title=title_res,
             cmap="RdBu_r",
             cbar_label=selected_var,
@@ -514,10 +503,14 @@ def _compute_step3_results():
     # Load latent (cached)
     st.write("Processing latent data...")
     start = time.time()
-    latent_out, steps, time_flt_index = load_latent(flt_time=st.session_state["selected_flt_time"], model_cfg=st.session_state["model_cfg"] , batch_num=batch_num,use_translator=st.session_state["use_translator"])
-    st.session_state["latent_t"] = latent_out  # [processor steps, mesh nodes, batch, latent dim]
+    latent_out, steps = load_latents(
+        st.session_state["model_cfg"],
+        st.session_state["selected_flt_time"],
+        use_translator=st.session_state["use_translator"],
+        batch_num=batch_num,
+    )
+    st.session_state["latent_t"] = latent_out  # [processor steps, mesh nodes, latent dim]
     st.session_state["steps"] = steps
-    st.session_state["time_flt_index"] = time_flt_index
     N_top = st.session_state["N_top"]
     st.success(f"Latent loaded in {time.time() - start:.3f} seconds")
 
@@ -626,7 +619,6 @@ def _render_step3_outputs():
     st.markdown(f"### Global activations of top {N_top} latent channels")
     cols = st.columns(3)
 
-    ds_pair = st.session_state["ds_pair"]
     data_fit = st.session_state["data_fit"]
     selected_var = st.session_state["selected_var"]  # owned by the widget key
     circ_lats = st.session_state["circ_lats"]
@@ -771,7 +763,6 @@ Compare the selected region with the rest of the globe using cosine similarity.
             st.session_state["step4_done"] = True
 
     if st.session_state.get("step4_done", False):
-        ds_pair = st.session_state["ds_pair"]
         data_fit = st.session_state["data_fit"]
         selected_var = st.session_state["selected_var"]  # owned by the widget key
         circ_lats = st.session_state["circ_lats"]
@@ -926,7 +917,6 @@ Apply PCA to latent features in the selected region and project the learned comp
             st.markdown("### Explained variance ratio for each principal component")
             st.dataframe(df_explained, width="stretch")
         
-        ds_pair = st.session_state["ds_pair"]
         data_fit = st.session_state["data_fit"]
         selected_var = st.session_state["selected_var"]
         circ_lats = st.session_state["circ_lats"]

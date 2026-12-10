@@ -1,109 +1,63 @@
-# Graphcast structure 2 functions #
-# One file per forecast time: all_latents_<YYYY>-<MM>-<DD>-<HH>-<MM>.npz,
+# Graphcast structure 2 #
+# One file per forecast time:
+#   all_latents_<YYYY>-<MM>-<DD>-<HH>-<MM>.npz
 # containing arrays step_<n> of shape (nodes, batch, latent_dim).
 # Used by graphcast_small_2020, graphcast_op and graphcast_std.
-import streamlit as st
-import re
+#
+# Only the requested step_<n> arrays are decompressed, not the whole file.
+
 import os
-import pandas as pd
+import re
+
 import numpy as np
-from utils import apply_translator
+import pandas as pd
 
-def get_available_months_gc_2(model_cfg):
-    latent_dir = model_cfg["latent"]["dir"]
-    latent_label = model_cfg["latent"]["label"]   # e.g. "flt"
-    pattern = re.compile(r"all_latents_(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})\.npz")
+FILE_PATTERN = re.compile(r"all_latents_(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})\.npz")
+STEP_KEY = re.compile(r"step_(\d+)")
+EXPECTED_FILES = "all_latents_<YYYY>-<MM>-<DD>-<HH>-<MM>.npz"
 
-    months = []
-    for f in os.listdir(latent_dir):
-        m = pattern.fullmatch(f)
-        if m:
-            year, month, _, _, _ = m.groups()
-            months.append((int(year), int(month)))
 
-    return sorted(set(months))
+def index_times(model_cfg):
+    """
+    Map every available forecast time to its file.
 
-def get_available_times_gc_2(year, month, model_cfg):
-    if year is None or month is None:
-        raise ValueError(
-            f"Invalid year/month passed to get_available_times_gc_2: "
-            f"year={year}, month={month}"
-        )
-
-    latent_dir = model_cfg["latent"]["dir"]
-    pattern = re.compile(r"all_latents_(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})\.npz")
-
-    times = []
-    for f in os.listdir(latent_dir):
-        m = pattern.fullmatch(f)
+    Returns: dict {pd.Timestamp (UTC): filename}
+    """
+    index = {}
+    for f in os.listdir(model_cfg["latent"]["dir"]):
+        m = FILE_PATTERN.fullmatch(f)
         if m:
             y, mo, d, h, mi = map(int, m.groups())
-            if y == year and mo == month:
-                times.append(pd.Timestamp(y, mo, d, h, mi, tz="UTC"))
+            index[pd.Timestamp(y, mo, d, h, mi, tz="UTC")] = f
+    return index
 
-    return sorted(times)
 
-def load_latent_gc_2(flt_time, model_cfg, batch_num=0, use_translator=False):
-    latent_dir = model_cfg["latent"]["dir"]
-    translator_dir = model_cfg["latent"]["translator_dir"]
+def available_steps(model_cfg):
+    """Sorted list of processor steps stored in the files."""
+    index = index_times(model_cfg)
+    if not index:
+        return []
+    first = os.path.join(model_cfg["latent"]["dir"], next(iter(index.values())))
+    with np.load(first) as npz:
+        return sorted(int(STEP_KEY.fullmatch(k).group(1)) for k in npz.files if STEP_KEY.fullmatch(k))
 
-    year = flt_time.year
-    month = flt_time.month
 
-    # Build expected filename from forecast time
-    flt_time = pd.Timestamp(flt_time)
-    if flt_time.tz is not None:
-        flt_time = flt_time.tz_convert("UTC")
+def load_step(model_cfg, location, step, batch_num=0):
+    """
+    Load the raw latent state (no translator) of one processor step at one time.
 
-    filename = f"all_latents_{flt_time.strftime('%Y-%m-%d-%H-%M')}.npz"
-    filepath = os.path.join(latent_dir, filename)
+    location: filename from index_times
+    Returns: np.ndarray (nodes, latent_dim), float32
+    """
+    filepath = os.path.join(model_cfg["latent"]["dir"], location)
+    with np.load(filepath) as npz:
+        key = f"step_{step}"
+        if key not in npz.files:
+            raise KeyError(f"{key} not found in {filepath}")
+        arr = npz[key]  # (nodes, batch, latent_dim)
 
-    if not os.path.exists(filepath):
-        raise FileNotFoundError(f"Latent file not found: {filepath}")
-
-    latent_list = []
-    steps = []
-
-    with np.load(filepath) as gc:
-        step_keys = sorted(
-            [k for k in gc.files if re.fullmatch(r"step_\d+", k)],
-            key=lambda k: int(k.split("_")[1]),
-        )
-
-        if not step_keys:
-            raise ValueError(f"No step_* arrays found in {filepath}")
-
-        for key in step_keys:
-            step = int(key.split("_")[1])
-
-            arr = gc[key]  # expected shape: (nodes, batch, latent_dim)
-
-            if arr.ndim != 3:
-                raise ValueError(
-                    f"{key} in {filepath} has shape {arr.shape}, expected 3 dims "
-                    "(nodes, batch, latent_dim)"
-                )
-
-            if batch_num >= arr.shape[1]:
-                raise IndexError(
-                    f"batch_num={batch_num} out of bounds for {key} with shape {arr.shape}"
-                )
-
-            latent_t = arr[:, batch_num, :]  # -> (nodes, latent_dim)
-
-            if use_translator and step != 16:
-                translator_file = os.path.join(
-                    translator_dir,
-                    f"translator_matrix_{step}_gnn.npz"
-                )
-                latent_t = apply_translator(latent_t, translator_file)
-
-            latent_list.append(latent_t)
-            steps.append(step)
-
-    latent_out = np.stack(latent_list, axis=0)  # (steps, nodes, latent_dim)
-
-    # kept for compatibility with existing app code
-    time_index = 0
-
-    return latent_out, steps, time_index
+    if arr.ndim != 3:
+        raise ValueError(f"{key} in {filepath} has shape {arr.shape}, expected (nodes, batch, latent_dim)")
+    if batch_num >= arr.shape[1]:
+        raise IndexError(f"batch_num={batch_num} out of bounds for {key} with shape {arr.shape}")
+    return np.asarray(arr[:, batch_num, :], dtype=np.float32)
