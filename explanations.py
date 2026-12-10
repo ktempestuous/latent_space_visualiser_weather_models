@@ -24,7 +24,11 @@ patterns move and change.
 **Plot style** – *Detailed* adds titles, axes and labels; *Paper* gives the clean style used in the
 publication.
 
-Start in the sidebar: choose a model and time, then press **Load data**.
+Start in the sidebar: choose a model and time, then press **Load data** – or pick
+**Reproduce a paper case** to start from an example of the publication.
+
+**Sharing:** the address bar always contains a link to the current view (model, time, region and
+settings); send it to someone to open the same view.
 """
 
 GLOSSARY = """
@@ -176,6 +180,22 @@ SECTIONS = {
 - **Static vs dynamic:** for every channel, how much it varies over time compared with how much it varies across the globe.
   Low values = static (mostly geography), high values = dynamic (weather).
 """,
+    },
+    # ---------------- Export ----------------
+    "paper_figure": {
+        "what": "Combine maps into one figure in the style of the publication – with panel letters, column "
+                "titles and date labels – ready for a paper or a talk.",
+        "how": """
+- Choose up to 4 **columns** (map types) and edit their titles.
+- **Time series:** choose up to 6 times as rows.
+- **Single time:** press *Add this view as a row*, then change the time or region (and rerun the steps) and add
+  the next row – this is how Fig. 1 of the paper combines different dates and regions.
+- Every panel has its own colour bar, as in the paper. Download as PNG or PDF.
+""",
+    },
+    "presets": {
+        "what": "Set the time, region and settings of a case from the paper and load it; then follow the steps.",
+        "how": "Uses GraphCast small with T = 15 top channels, processor step P = 16 and C = 8 PCs, as in the paper.",
     },
     # ---------------- Embeddings ----------------
     "embedding": {

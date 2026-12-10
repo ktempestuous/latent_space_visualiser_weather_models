@@ -443,7 +443,7 @@ def map_picker(mesh_lat, mesh_lon, *, key="overlay", field=None, field_kind="fie
     col_map, col_ctrl = st.columns([3, 1.2])
     with col_ctrl:
         if show_radius:
-            st.slider("Radius (degrees)", 0.5, 30.0, step=0.5, key=rad_key, help=tip("radius"))
+            st.slider("Radius (degrees)", 0.5, 30.0, step=0.01, key=rad_key, help=tip("radius"))
             st.caption(f"≈ {ss[rad_key] * KM_PER_DEG:,.0f} km")
         show_field = field is not None and st.toggle("Show weather field on map", value=True,
                                                      key=f"{key}_show_field", help=tip("show_field"))
@@ -633,3 +633,86 @@ def series_vlim(stack, centred):
     if centred:
         return float(np.nanmax(np.abs(stack)))
     return float(np.nanmin(stack)), float(np.nanmax(stack))
+
+
+# =========================================================
+# Paper presets and shareable links (URL query parameters)
+# =========================================================
+
+def _set_choice(key, value):
+    st.session_state[key] = st.session_state[f"_{key}_last"] = value
+
+
+def apply_paper_case(case, settings):
+    """Set all widgets for a paper case (call before the widgets are created) and load it."""
+    ss = st.session_state
+    t = pd.Timestamp(case["time"])
+    _set_choice("mode", "guided")
+    _set_choice("time_mode", "single")
+    ss.update({
+        "selected_model": settings["model"], "flt_date": t.date(), "flt_hour": t.hour,
+        "overlay_lat": case["lat"], "overlay_lon": case["lon"], "overlay_radius": case["radius"],
+        "N_top": settings["n_top"], "selected_proc_step": settings["proc_step"], "n_pcs": settings["n_pcs"],
+        "use_translator_widget": settings["translator"], "selected_var": case["var"][0],
+        "selected_level_value": case["var"][1], "cosine_reference": "first",
+        "_auto_load": True, "_preset_info": case["label"],
+    })
+
+
+URL_KEYS = {
+    # url parameter: (session key, parser)
+    "mode": ("mode", str), "time": ("time_mode", str), "style": ("plot_style", str),
+    "model": ("selected_model", str),
+    "date": ("flt_date", lambda v: pd.Timestamp(v).date()), "hour": ("flt_hour", int),
+    "start": ("series_start", lambda v: pd.Timestamp(v).date()), "end": ("series_end", lambda v: pd.Timestamp(v).date()),
+    "shour": ("series_hour", int), "every": ("series_interval", int), "step": ("series_step", int),
+    "lat": ("overlay_lat", float), "lon": ("overlay_lon", float), "r": ("overlay_radius", float),
+}
+CHOICE_KEYS = {"mode", "time_mode", "plot_style"}
+
+
+def apply_url_settings(models):
+    """On the first run of a session, take settings from the URL (a shared link) and load the data."""
+    ss = st.session_state
+    if ss.get("_url_applied"):
+        return
+    ss["_url_applied"] = True
+    params = st.query_params.to_dict()
+    if not params:
+        return
+    for name, (key, parse) in URL_KEYS.items():
+        if name in params:
+            try:
+                value = parse(params[name])
+            except (ValueError, TypeError):
+                continue
+            if key in CHOICE_KEYS:
+                _set_choice(key, value)
+            else:
+                ss[key] = value
+    for name, key in (("lat", "exp_point_lat"), ("lon", "exp_point_lon"), ("r", "exp_point_radius")):
+        if name in params:  # the explorer's clicked point uses its own keys
+            try:
+                ss[key] = float(params[name])
+            except ValueError:
+                pass
+    if ss.get("selected_model") not in models:
+        ss.pop("selected_model", None)
+    elif "date" in params or "start" in params:
+        ss["_auto_load"] = True
+
+
+def write_url_settings(mode, time_mode, style, model_key):
+    """Keep the browser address bar in sync with the current view."""
+    ss = st.session_state
+    params = {"mode": mode, "time": time_mode, "style": style, "model": model_key}
+    if time_mode == "single" and ss.get("flt_date") is not None:
+        params.update(date=str(ss["flt_date"]), hour=str(ss.get("flt_hour", 0)))
+    elif time_mode == "series" and ss.get("series_start") is not None:
+        params.update(start=str(ss["series_start"]), end=str(ss["series_end"]), shour=str(ss.get("series_hour")),
+                      every=str(ss.get("series_interval")), step=str(ss.get("series_step")))
+    prefix = "exp_point" if mode == "explorer" else "overlay"
+    if f"{prefix}_lat" in ss:
+        params.update(lat=f"{ss[prefix + '_lat']:g}", lon=f"{ss[prefix + '_lon']:g}", r=f"{ss[prefix + '_radius']:g}")
+    if st.query_params.to_dict() != params:
+        st.query_params.from_dict(params)

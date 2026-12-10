@@ -106,3 +106,23 @@ MODELS = {
     for key, definition in MODEL_DEFINITIONS.items()
     if key in PATHS
 }
+
+# ---------------------------------------------------------
+# Cases of the paper (Tempest, Beylich & Craig, ICCS 2026)
+# "Reproduce a paper case" in the sidebar applies these settings.
+# ---------------------------------------------------------
+PAPER_SETTINGS = {"model": "graphcast_small", "n_top": 15, "proc_step": 16, "n_pcs": 8, "translator": True}
+PAPER_CASES = {
+    "fig1_a": {"label": "Fig. 1 (a–c), Figs. 2–3 (top): 2016-03-09 18 UTC, 40°N 100°W, r = 20°",
+               "time": "2016-03-09 18:00", "lat": 40.0, "lon": -100.0, "radius": 20.0, "var": ("geopot", 500.0)},
+    "fig1_d": {"label": "Fig. 1 (d–f): 2016-03-10 18 UTC, 40°N 100°W, r = 20°",
+               "time": "2016-03-10 18:00", "lat": 40.0, "lon": -100.0, "radius": 20.0, "var": ("geopot", 500.0)},
+    "fig1_g": {"label": "Fig. 1 (g–i): 2017-06-01 12 UTC, 46°N 30°W, r = 12.59°",
+               "time": "2017-06-01 12:00", "lat": 46.0, "lon": -30.0, "radius": 12.59, "var": ("geopot", 500.0)},
+    "fig3_c": {"label": "Fig. 3 (c–d): 2016-03-09 18 UTC, 50°N 48°W, r = 5.81°",
+               "time": "2016-03-09 18:00", "lat": 50.0, "lon": -48.0, "radius": 5.81, "var": ("geopot", 500.0)},
+    "fig4_a": {"label": "Figs. 4–5 (top): 2017-06-02 06 UTC, 15°N 15°E, r = 20°",
+               "time": "2017-06-02 06:00", "lat": 15.0, "lon": 15.0, "radius": 20.0, "var": ("qv", 1000.0)},
+    "fig4_c": {"label": "Figs. 4–5 (bottom): 2016-12-02 18 UTC, 15°N 15°E, r = 20°",
+               "time": "2016-12-02 18:00", "lat": 15.0, "lon": 15.0, "radius": 20.0, "var": ("qv", 1000.0)},
+}

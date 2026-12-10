@@ -1,0 +1,11 @@
+# Optional extras. Install with:  pip install -r requirements-optional.txt
+
+# TriMap embedding method. Its dependency 'annoy' is built from source, so a
+# C++ compiler is needed (Linux: g++; macOS: Xcode command line tools;
+# Windows: Microsoft C++ Build Tools). TriMap 1.1.4 still imports
+# pkg_resources, which newer setuptools versions no longer provide.
+trimap==1.1.4
+setuptools<81
+
+# Running the tests (pytest tests/)
+pytest==9.2.0

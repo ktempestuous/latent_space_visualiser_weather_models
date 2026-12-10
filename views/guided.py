@@ -33,6 +33,7 @@ from ui_components import (
     tip,
 )
 from views.embedding_view import embedding_section
+from views.paper_figure import paper_figure_section, pc_title
 from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, tracking_section
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
@@ -108,6 +109,10 @@ def render(ctx):
             _step5(ctx)
         st.divider()
         _step6(ctx)
+    st.divider()
+    times = series["times"] if series else [ss["selected_flt_time"]]
+    paper_figure_section(ctx, _paper_sources(ctx), times, single_label=f"{times[0]:%Y-%m-%d %H:%M} UTC",
+                         key="paperfig")
 
 
 # ---------------------------------------------------------
@@ -595,3 +600,67 @@ def _step6(ctx):
     }
     ss["emb_done"] = embedding_section(ctx, sources, latents, region=ss["selected_nodes"], circle=ss["circle"],
                                        times=times, key="emb")
+
+
+# ---------------------------------------------------------
+# Maps available for the paper figure
+# ---------------------------------------------------------
+
+def _paper_sources(ctx):
+    ss = st.session_state
+    cfg, series = ctx["model_cfg"], ctx["series"]
+    lat, lon = ctx["mesh_lat"], ctx["mesh_lon"]
+    circle = ss.get("circle")
+    src = {}
+
+    meta = ss.get("export_meta_region", {})
+    var, level = meta.get("selected_var"), meta.get("selected_level_value")
+    if var:
+        lvl = f"{level:g}hPa " if level is not None else ""
+        if series:
+            era = era5_series(ctx, var, level)
+            fit = lambda i: era["fit"][i]  # noqa: E731
+            res = lambda i: era["residual"][i]  # noqa: E731
+            glat, glon = era["lat"], era["lon"]
+        else:
+            pair = load_era5_pair(cfg, ss["selected_flt_time"], var, level)
+            fit = lambda i: pair["fit"]  # noqa: E731
+            res = lambda i: pair["residual"]  # noqa: E731
+            glat, glon = pair["lat"], pair["lon"]
+        src[f"ERA5 {lvl}{var}"] = {"title": f"{lvl}{var}", "panel": lambda i: dict(
+            values=fit(i), lat=glat, lon=glon, kind="field", circle=circle)}
+        src[f"ERA5 {lvl}{var} residual"] = {"title": f"{lvl}{var} residual", "panel": lambda i: dict(
+            values=res(i), lat=glat, lon=glon, kind="residual", circle=circle)}
+
+    if ss.get("step3_done"):
+        latents = series["latents"] if series else full_latent_at_step(ctx, ss.get("selected_proc_step", 10))[None]
+        for ch in [int(c) for c in ss["top_channels_idx"]]:
+            src[f"Channel {ch}"] = {"title": f"Channel {ch}", "panel": lambda i, ch=ch: dict(
+                values=latents[i if series else 0, :, ch], lat=lat, lon=lon, kind="channel", circle=circle)}
+
+    if ss.get("step4_done"):
+        if series and ss.get("track"):
+            tr = ss["track"]
+            t_lat, t_lon = lat[tr["nodes"]], lon[tr["nodes"]]
+            src["Feature tracking"] = {"title": "Cosine similarity", "panel": lambda i: dict(
+                values=tr["maps"][i], lat=lat, lon=lon, kind="cosine", vlim=1.0, circle=circle,
+                track=(t_lat[: i + 1], t_lon[: i + 1]))}
+        elif not series and "cosine_sims_all" in ss:
+            for name, k in (("all channels", "cosine_sims_all"), ("top channels", "cosine_sims_topN")):
+                src[f"Cosine similarity ({name})"] = {"title": "Cosine similarity", "panel": lambda i, k=k: dict(
+                    values=ss[k], lat=lat, lon=lon, kind="cosine", vlim=1.0, circle=circle)}
+
+    if ss.get("step5_done"):
+        scores = ss["eof"]["scores"] if series and ss.get("eof") else (None if series else ss.get("X_pca_all"))
+        if scores is not None:
+            for k in range(scores.shape[-1]):
+                src[f"PC{k}"] = {"title": pc_title(k), "panel": lambda i, k=k: dict(
+                    values=scores[i, :, k] if series else scores[:, k], lat=lat, lon=lon, kind="pca", circle=circle)}
+
+    state = ss.get("emb_state")
+    if ss.get("emb_done") and state:
+        labels_all = state["labels_all"]
+        n = int(labels_all.max()) + 1
+        src["Clusters"] = {"title": "Clusters", "panel": lambda i: dict(
+            values=labels_all[i if series else 0], lat=lat, lon=lon, kind="cluster", categories=n, circle=circle)}
+    return src

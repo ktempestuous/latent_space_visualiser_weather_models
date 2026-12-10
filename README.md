@@ -6,17 +6,22 @@
 
 *Example latent activation map showing spatial structure of a selected channel from Graphcast small.*
 
-This repository contains a Streamlit application for exploring the latent space of AI-based weather models. The app enables interactive analysis of latent features, spatial patterns, and their relationship to physical variables. It currently supports Graphcast model configurations and is created in a way to allow for easy adaption.
+This repository contains a Streamlit application for exploring the latent space of AI-based weather models. The app enables interactive analysis of latent features, spatial patterns, and their relationship to physical variables. It currently supports Graphcast model configurations (GraphCast small, operational and standard) and is created in a way to allow for easy adaption.
 
 ***The aim of this tool is to be able to simply carry out first analysis of the latent space, and to inspire research in this area***. 
 
-The workflow includes:
+The app has two ways of exploring, switched at the top of the page:
 
-1. Selecting a model and forecast time
-2. Selecting a geographic region
-3. Extracting latent representations
-4. Performing cosine similarity analysis
-5. Performing principal component analysis (PCA)
+- **Guided region analysis** (the workflow of the paper):
+  1. Selecting a model and forecast time
+  2. Selecting a geographic region (click on a map)
+  3. Extracting latent representations
+  4. Performing cosine similarity analysis
+  5. Performing principal component analysis (PCA)
+  6. Embedding & clusters (PaCMAP, t-SNE, UMAP, TriMap)
+- **Channel explorer** – pick a date and a latent channel, see it on a global map, click points to inspect them, and run PCA and embeddings.
+
+Both can be used for a **single time** or a **time series** (e.g. every 12 hours between two dates), with a viewer to step through the dates. Plots can be shown in a **detailed** style or in the **paper** style of the publication.
 
 This code accompanies the results presented in the associated conference paper: https://link.springer.com/chapter/10.1007/978-3-032-29915-4_10 (arxiv: https://arxiv.org/abs/2604.20467)
 
@@ -49,6 +54,14 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
+Optional – the TriMap embedding method and the tests (TriMap needs a C++ compiler, see the file):
+
+```bash
+pip install -r requirements-optional.txt
+```
+
+Without it the app works as normal; TriMap is then shown as "not installed".
+
 ---
 
 ## Running the App
@@ -57,7 +70,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The app will open in your browser.
+The app will open in your browser. The **ⓘ How to use** button at the top explains the app and its terms; every section has a short "What this shows" text and a "How to read it" expander.
 
 In the case you are running the app on Jupyterlab, e.g. on University servers, do the following, replacing the placeholders: 
 ```bash
@@ -68,47 +81,40 @@ On a new browser, open
 https://jupyter.{}.uni-{}.de/user/{user.name}/proxy/8501/
 ```
 
+The clickable map loads its background tiles from the internet in your browser.
+
 ---
 
 ## Configuration and Extending the Tool
 
 If you want to modify parameters, add new models, or adapt the data loading, the following files are the main entry points:
 
-### `app_config.py`
-- Central configuration file
-- Edit default parameters (`APP_DEFAULTS`)
-- Add or modify model definitions (`MODELS`)
-- Configure data paths via `paths.json`
-
-### `graphcast_structure_1.py`
-- Controls how data is handled when using a Graphcast model (in this case Graphcast small)
-- Duplicate and rename when extending model structures
-
-### `utils.py`
-- Plotting, geometry, and helper functions
-- Modify visualisations or add new analysis utilities
-
-### `app.py`
-- Main Streamlit application
-- Controls UI workflow and interaction logic
-- Add new analysis steps or modify existing ones here
+| File | Contents |
+|---|---|
+| `app.py` | Entry point: page setup, top controls, Step 1 sidebar, hand-off to the views |
+| `app_config.py` | Data paths (`paths.json`), model definitions (`MODEL_DEFINITIONS`), defaults (`APP_DEFAULTS`), registry of latent file structures (`STRUCTURES`) |
+| `data_loading.py` | Loading latent states, ERA5 fields and mesh nodes |
+| `graphcast_structure_1.py` | Latent files with one file per processor step and month (GraphCast small) |
+| `graphcast_structure_2.py` | Latent files with one file per forecast time (GraphCast small 2020, operational, standard) |
+| `analysis.py` | Region selection, top channels, cosine similarity, PCA and the time-series analyses |
+| `embedding.py` | PaCMAP, t-SNE, UMAP, TriMap, clustering and quality scores |
+| `plotting.py` | All figures, in the *detailed* and *paper* styles |
+| `ui_components.py` | Theme, map picker, date viewer, figure cache, PDF/GIF export |
+| `explanations.py` | All explanatory texts and tooltips shown in the app |
+| `views/guided.py`, `views/explorer.py` | The two ways of exploring; `views/series_tools.py` and `views/embedding_view.py` are shared sections |
 
 ### Adding a New Model
 
-To add a new model:
-
-1. Add an entry in `MODELS` in `app_config.py`
-2. Define its data paths and structure
-3. (If needed) implement corresponding loader functions
-4. Ensure the model follows the expected data format
+1. Add its paths to `paths.json` (see below) under a new key.
+2. Add an entry with the same key to `MODEL_DEFINITIONS` in `app_config.py` (label and structure).
+3. If its latent files are stored differently, add a module like `graphcast_structure_2.py` providing
+   `index_times(model_cfg)`, `available_steps(model_cfg)` and `load_step(model_cfg, location, step, batch_num)`,
+   and register it in `STRUCTURES`.
 
 ### Changing Default Parameters
 
-Default parameters (e.g. number of channels, processor steps, figure sizes) can be modified in:
-
-- `APP_DEFAULTS` in `app_config.py`
-
-Changes will automatically propagate through the app.
+Default parameters (e.g. number of channels, figure sizes) can be modified in `APP_DEFAULTS` in `app_config.py`.
+Texts shown in the app can be edited in `explanations.py`.
 
 ---
 
@@ -127,7 +133,7 @@ Required data:
 
 ### Directory Configuration
 
-All data paths are configured via a local configuration file.
+All data paths are configured via a local configuration file. Without `paths.json`, the app uses `paths.example.json`, which points to the demo data in `./demo_data`.
 
 1. Copy the example config:
 
@@ -145,10 +151,18 @@ Example:
     "latent_dir": "/path/to/latent_data",
     "translator_dir": "/path/to/translators",
     "era5_basepath": "/path/to/era5",
+    "era5_file_template": "{t:%Y}/era4aim_{t:%Y-%m-%dT%H}Z.nc",
     "graph_coords_filepath": "/path/to/mesh_nodes.npy"
   }
 }
 ```
+
+`era5_file_template` is the ERA5 file name relative to `era5_basepath`, filled in with the valid time `t` (Python date format). Examples:
+
+* one file per time in yearly folders: `"{t:%Y}/era4aim_{t:%Y-%m-%dT%H}Z.nc"` (the default)
+* one file per month (as in the demo data): `"Graphcast_small_processed_input_{t:%Y%m}.nc"`
+
+Further models (`graphcast_small_2020`, `graphcast_op`, `graphcast_std`) are shown in the app when their keys are present in `paths.json`.
 
 ---
 
@@ -156,17 +170,10 @@ Example:
 
 ### Latent Data
 
-Files must follow the naming convention:
+Two layouts are supported:
 
-```
-latent_mesh_step_<step>_<year>_<month>.npz
-```
-
-Each file should contain an array with shape:
-
-```
-(timesteps, nodes, batch, latent_dim)
-```
+* **Structure 1** – one file per processor step and month, `latent_mesh_step_<step>_<year>_<month>.npz`, each containing an array with shape `(timesteps, nodes, batch, latent_dim)`. Uncompressed files are memory-mapped, so only the requested time is read.
+* **Structure 2** – one file per forecast time, `all_latents_<YYYY>-<MM>-<DD>-<HH>-<MM>.npz`, containing arrays `step_<n>` with shape `(nodes, batch, latent_dim)`.
 
 ---
 
@@ -174,14 +181,10 @@ Each file should contain an array with shape:
 
 ERA5 files should be NetCDF files with:
 
-* dimensions: `time`, `lat`, `lon`
-* at least two timestamps separated by 6 hours
+* dimensions: `lat`, `lon` (and optionally `time` and a pressure level dimension such as `plev`)
+* either one time per file, or several times per file (e.g. monthly) – the requested time is selected
 
-Filename format:
-
-```
-Graphcast_small_processed_input_<YYYYMM>.nc
-```
+File names are given by `era5_file_template` (see above).
 
 ---
 
@@ -205,22 +208,31 @@ Important notes:
 
 * Use the same dataset versions as described in the paper
 * The application workflow mirrors the analysis pipeline used in the study
+* The **Reproduce a paper case** menu in the sidebar sets the time, region and settings of the paper's figures
+* The latent, cosine similarity and PCA results do not depend on the ERA5 data; the ERA5 maps are sharper when the 0.25° per-timestep ERA5 files are used instead of the paper's 1° files
 
 ---
 
 ## Usage Guide
 
-### Step 1 — Select Parameters
+### At the top of the page
+
+* **Analysis** – Guided region analysis or Channel explorer
+* **Time** – Single time or Time series
+* **Plot style** – Detailed (titles, axes, labels) or Paper (the style of the publication)
+
+### Step 1 — Select Parameters (sidebar)
 
 * Choose model
-* Select forecast time
+* Select forecast date and hour – or, for a time series, start, end and interval
 * Optionally enable translator
 * Select number of top latent channels
+* Press **Load data**
 
 ### Step 2 — Select Region
 
 * Choose variable and level
-* Select geographic location
+* Click on the map to select the geographic location (or type exact coordinates)
 * Define analysis radius
 
 ### Step 3 — Extract Latents
@@ -228,16 +240,39 @@ Important notes:
 * Loads latent representations
 * Identifies top activated channels
 * Visualises global activations
+* Time series: activation in the region over time, channel persistence (static vs dynamic channels) and channel–ERA5 correlation
 
 ### Step 4 — Cosine Similarity
 
 * Compares selected region with global latent structure
+* Time series: feature tracking – follows the region's latent fingerprint through time
 
 ### Step 5 — PCA
 
 * Fits PCA on selected region
 * Projects components globally
 * Displays dominant latent features
+* Time series: PCA over all selected times (EOF analysis)
+
+### Step 6 — Embedding & Clusters
+
+* 2-D embedding of the latent vectors (PaCMAP, t-SNE, UMAP or TriMap; or compare all)
+* Clusters computed on the input features and shown on the globe
+* Drag a box in the embedding to highlight those nodes on the map
+* Quality scores for local and global structure, following Wang et al. (2021)
+
+### Channel Explorer
+
+* Flick through latent channels and processor steps
+* Click a point to see its activation across processor steps and its most active channels
+* PCA on the globe or a clicked region, and embeddings
+* Time series: the channel over time, correlation with ERA5 variables, static vs dynamic score, PCA over time
+
+### Time Series
+
+* Step through the times with the slider or press play; the colour scale is the same for all times
+* **Analyse this time on its own** opens the current frame in single-time mode
+* **Make GIF** saves an animation
 
 ---
 
@@ -249,12 +284,25 @@ The application allows exporting results as a PDF report, including:
 * Generated figures
 * PCA summaries
 
+Time series can be exported as GIF animations, and paper-style multi-panel figures as PNG or PDF.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements-optional.txt
+pytest tests/
+```
+
+The tests use small synthetic data and do not need the model output.
+
 ---
 
 ## Notes
 
 * Users are able to acquire the latent datasets independently, by extracting intermediate states from AI models
-* Additional models/ configurations can be incorporated by creating a new configuration file (e.g. graphcast_structure_1.py), and adding the new configuration to the app_config.py file. 
+* Additional models/ configurations can be incorporated by creating a new configuration file (e.g. graphcast_structure_2.py), and adding the new configuration to the app_config.py file (see "Adding a New Model").
 * Paths must be configured locally via `paths.json`
 
 ---
@@ -267,3 +315,8 @@ If you use this code, please cite:
 Tempest, K.I., Beylich, M., Craig, G.C. (2026). Mechanistic Interpretability Tool for AI Weather Models. In: Paszynski, M., Barnard, A.S., Zhang, Y.J. (eds) Computational Science – ICCS 2026 Workshops. ICCS 2026. Lecture Notes in Computer Science, vol 16788. Springer, Cham. https://doi.org/10.1007/978-3-032-29915-4_10
 ```
 
+The embedding methods and quality scores follow:
+
+```
+Wang, Y., Huang, H., Rudin, C., Shaposhnik, Y. (2021). Understanding How Dimension Reduction Tools Work: An Empirical Approach to Deciphering t-SNE, UMAP, TriMap, and PaCMAP for Data Visualization. Journal of Machine Learning Research, 22(201), 1-73.
+```

@@ -9,7 +9,7 @@ st.set_page_config(page_title="AI weather model latent space visualiser", layout
 
 from PIL import Image  # noqa: E402
 
-from app_config import APP_DEFAULTS, MODELS  # noqa: E402
+from app_config import APP_DEFAULTS, MODELS, PAPER_CASES, PAPER_SETTINGS  # noqa: E402
 from data_loading import (  # noqa: E402
     available_times,
     era5_variables,
@@ -20,13 +20,16 @@ from data_loading import (  # noqa: E402
 from explanations import APP_SUBTITLE, GLOSSARY, HOW_TO_USE, SECTIONS  # noqa: E402
 from ui_components import (  # noqa: E402
     THEMES,
+    apply_paper_case,
     apply_theme_css,
+    apply_url_settings,
     clear_figures,
     series_time_picker,
     single_time_picker,
     tip,
     top_controls,
     workflow_status,
+    write_url_settings,
 )
 from views import explorer, guided  # noqa: E402
 
@@ -66,6 +69,12 @@ with help_col.popover("ⓘ How to use", width="stretch"):
     st.markdown("#### Glossary")
     st.markdown(GLOSSARY)
 
+# Settings from a shared link (first run only) and from "Reproduce a paper case"
+apply_url_settings(MODELS)
+pending_case = ss.pop("_pending_preset", None)
+if pending_case in PAPER_CASES:
+    apply_paper_case(PAPER_CASES[pending_case], PAPER_SETTINGS)
+
 # "Analyse this time on its own" (from a date viewer): switch to single time and load it
 pending_time = ss.pop("_pending_single_time", None)
 if pending_time is not None:
@@ -76,8 +85,17 @@ if pending_time is not None:
 mode, time_mode, style = top_controls(modes=("guided", "explorer"), time_modes=("single", "series"))
 
 # ---------------------------------------------------------
-# SIDEBAR: STEP 1 — MODEL, TIME, LOAD
+# SIDEBAR: PAPER CASES, STEP 1 — MODEL, TIME, LOAD
 # ---------------------------------------------------------
+if PAPER_SETTINGS["model"] in MODELS:
+    with st.sidebar.expander("📖 Reproduce a paper case"):
+        st.caption(SECTIONS["presets"]["what"] + " " + SECTIONS["presets"]["how"])
+        case = st.selectbox("Case", list(PAPER_CASES), format_func=lambda c: PAPER_CASES[c]["label"],
+                            key="paper_case", label_visibility="collapsed")
+        if st.button("Apply", key="apply_paper_case"):
+            ss["_pending_preset"] = case
+            st.rerun()
+
 st.sidebar.markdown("## Step 1 Settings")
 model_key = st.sidebar.selectbox("Select model", list(MODELS), format_func=lambda k: MODELS[k]["label"],
                                  key="selected_model", help=tip("model"))
@@ -121,7 +139,9 @@ def _reset_results():
     ss.pop("_frames", None)
 
 
-load_clicked = st.sidebar.button("Load data", type="primary", disabled=selected_time is None)
+load_clicked = st.sidebar.button("Load data", type="primary", disabled=selected_time is None, key="load_data")
+if load_clicked:
+    ss.pop("_preset_info", None)
 if (load_clicked or ss.pop("_auto_load", False)) and selected_time is not None:
     _reset_results()
     ss["selected_flt_time"] = selected_time
@@ -177,7 +197,11 @@ ctx = {
 
 view = VIEWS[mode]
 workflow_status(view.status())
+if ss.get("_preset_info") and ss.get("era5_ready") and mode == "guided":
+    st.info(f"📖 Paper case loaded: {ss['_preset_info']}. Press **Use selected area** in Step 2, "
+            "then the buttons of the following steps.")
 view.render(ctx)
+write_url_settings(mode, time_mode, style, model_key)
 
 # ---------------------------------------------------------
 # SIDEBAR: THEME (last, so the analysis settings stay on top)

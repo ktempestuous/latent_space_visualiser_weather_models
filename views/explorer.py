@@ -13,6 +13,7 @@ from data_loading import load_era5_field, load_latent_step, load_latents
 from plotting import plot_histograms, plot_lines, plot_map
 from ui_components import explain, map_picker, section, series_vlim, show_figure, time_viewer, tip
 from views.embedding_view import embedding_section
+from views.paper_figure import paper_figure_section, pc_title
 from views.series_tools import correlation_section, eof_section, persistence_section
 
 N_POINT_CHANNELS = 10
@@ -167,6 +168,10 @@ def render(ctx):
     _embedding(ctx, latent_p[None], [t], step, region if use_region else None, circle,
                pca=ss["exp_pca_scores"][None] if ss.get("exp_pca_done") else None,
                pca_sig=("pca", ss.get("exp_pca_signature")), why="run PCA first")
+    st.divider()
+    paper_figure_section(ctx, _paper_sources(ctx, latent_p[None], channel, circle,
+                                             ss["exp_pca_scores"][None] if ss.get("exp_pca_done") else None),
+                         [t], single_label=f"{t:%Y-%m-%d %H:%M} UTC", key="exp_paperfig")
 
 
 def _pca(ctx, latent_p, step, region, circle):
@@ -275,6 +280,9 @@ def _render_series(ctx):
     _embedding(ctx, latents, times, step, region if use_region else None, circle,
                pca=eof["scores"] if has_eof else None, pca_sig=("eof", eof["signature"]) if has_eof else None,
                why="run PCA over time first")
+    st.divider()
+    paper_figure_section(ctx, _paper_sources(ctx, latents, channel, circle, eof["scores"] if has_eof else None),
+                         times, key="exp_paperfig")
 
 
 def _embedding(ctx, latents, times, step, region, circle, pca, pca_sig, why):
@@ -293,3 +301,22 @@ def _embedding(ctx, latents, times, step, region, circle, pca, pca_sig, why):
     }
     ss["exp_emb_done"] = embedding_section(ctx, sources, latents, region=region, circle=circle, times=times,
                                            key="exp_emb", title="Embedding & clusters")
+
+
+def _paper_sources(ctx, latents, channel, circle, pca_scores):
+    """Maps of the explorer available for the paper figure. latents/pca_scores: (times, nodes, ...)."""
+    ss = st.session_state
+    lat, lon = ctx["mesh_lat"], ctx["mesh_lon"]
+    src = {f"Channel {channel}": {"title": f"Channel {channel}", "panel": lambda i: dict(
+        values=latents[i, :, channel], lat=lat, lon=lon, kind="channel", circle=circle)}}
+    if pca_scores is not None:
+        for k in range(pca_scores.shape[-1]):
+            src[f"PC{k}"] = {"title": pc_title(k), "panel": lambda i, k=k: dict(
+                values=pca_scores[i, :, k], lat=lat, lon=lon, kind="pca", circle=circle)}
+    state = ss.get("exp_emb_state")
+    if ss.get("exp_emb_done") and state:
+        labels_all = state["labels_all"]
+        n = int(labels_all.max()) + 1
+        src["Clusters"] = {"title": "Clusters", "panel": lambda i: dict(
+            values=labels_all[i], lat=lat, lon=lon, kind="cluster", categories=n, circle=circle)}
+    return src
