@@ -9,22 +9,20 @@
 APP_SUBTITLE = "Explore what AI weather models encode in their latent space"
 
 HOW_TO_USE = """
-**What is this tool?** AI weather models such as GraphCast turn the weather into an internal
-representation (the *latent space*) before predicting the next state. This app lets you look
-inside that representation and relate it to the weather.
+**What is this tool?** AI weather models such as GraphCast, mostly consist of an encoder, which encodes the real atmospheric data into a *latent space*, a processor, which iterates on this latent data, and a decoder which brings it back to atmospheric variables we understand. and decoder. This app lets you look inside the representations of the processor's latent space, and relate it to meteorological features.
 
 **Two ways to explore** (switch at the top of the page):
-- **Guided region analysis** – click a region on the map, find the latent channels that are most
+- **Guided region analysis** - click a region on the map, find the latent channels that are most
   active there, and see where on the globe similar latent patterns occur.
-- **Channel explorer** – pick a date and a latent channel and look at it on a global map.
+- **Channel explorer** - pick a date and a latent channel and look at it on a global map.
 
-**Single time or time series** – look at one forecast time, or step through many times to see how
+**Single time or time series** - look at one forecast time, or step through many times to see how
 patterns move and change.
 
 **Plot style** – *Detailed* adds titles, axes and labels; *Paper* gives the clean style used in the
 publication.
 
-Start in the sidebar: choose a model and time, then press **Load data** – or pick
+Start in the sidebar: choose a model and time, then press **Load data** - or pick
 **Reproduce a paper case** to start from an example of the publication.
 
 **Sharing:** the address bar always contains a link to the current view (model, time, region and
@@ -32,23 +30,18 @@ settings); send it to someone to open the same view.
 """
 
 GLOSSARY = """
-- **Latent space / latent state** – the model's internal description of the atmosphere, a list of
-  numbers (here 512) at every mesh node.
-- **Latent channel** – one of those 512 numbers. Plotted on the globe, a channel can look like a
-  weather feature (e.g. a front or a jet stream).
-- **Mesh node** – a point of the model's internal grid (an icosahedral mesh covering the globe).
-- **Processor step (P)** – GraphCast refines its latent state in 16 message-passing steps. Step 16
-  is the final internal state before the forecast is produced.
-- **Translator** – a learned mapping that expresses earlier processor steps in the "language" of
-  the final step, so channels can be compared across steps.
-- **Forecast time / initialisation** – the model starts from the atmosphere at the
-  *initialisation* (fit) and forecasts 6 hours ahead (flt).
-- **Residual** – the change of a weather variable over those 6 hours (forecast time minus
+- **Latent space / latent state** – the model's internal description of the atmosphere, a latent feature vector of latent dimension is at every mesh/grid node.
+- **Latent channel** – one value from the latent feature vector.
+- **Mesh/Grid node** – a point of the model processor's internal grid. This depends on the model.
+- **Processor step (P)** – Model's have variousmessage-passing steps within it's processor.
+- **Translator** – a learned mapping that puts earlier processor steps onto the basis of the final processor step, allowing channels to be compared across steps.
+- **Forecast time / initialisation** – the model starts at the initialisation time (fit) and forecasts 6 hours ahead (flt).
+- **Residual** – the change of a meteorological variable over those 6 hours (forecast time minus
   initialisation).
-- **Top channels (T)** – the channels with the strongest activation inside your region.
+- **Top channels (T)** – the channels with the strongest (largest magnitude) activation inside your region.
 - **Cosine similarity** – how similar two latent vectors are in "direction", from −1 (opposite)
   through 0 (unrelated) to +1 (identical pattern).
-- **PCA (C components)** – finds the few directions in the latent space that explain most of the
+- **PCA (C components)** – finds the directions in the latent space that explain most of the
   variation inside your region.
 - **EOF analysis** – PCA applied across many times; common in meteorology for finding recurring
   patterns and how strongly they appear over time.
@@ -56,7 +49,7 @@ GLOSSARY = """
   together (t-SNE, UMAP, TriMap, PaCMAP).
 - **Cluster** – a group of mesh nodes whose latent vectors are similar to each other.
 - **Static vs dynamic channel** – a static channel hardly changes over time (it mostly encodes
-  geography, e.g. land/sea); a dynamic channel changes with the weather.
+  geography, e.g. land/sea); a dynamic channel changes with the meteorological variable.
 """
 
 SECTIONS = {
@@ -71,11 +64,11 @@ SECTIONS = {
 """,
     },
     "step2": {
-        "what": "Pick a region by clicking on the map. The weather maps below show what is happening there.",
+        "what": "Pick a region by clicking on the map. The meteorological maps below show what is happening there.",
         "how": """
 - **Click the map** to set the centre of the region; use the slider to change its radius.
   The mesh nodes inside the circle are used in all further steps.
-- **Left map:** the chosen weather variable at initialisation.
+- **Left map:** the chosen meteorological variable at initialisation.
 - **Right map:** its change over the next 6 hours (red = increase, blue = decrease).
 - Use **Exact coordinates** to type in a position, e.g. to reproduce a case from the paper.
 """,
@@ -114,9 +107,9 @@ SECTIONS = {
     },
     # ---------------- Channel explorer ----------------
     "explorer_channel": {
-        "what": "Pick a latent channel and see where on the globe it is active.",
+        "what": "Picking a latent channel, it shows where on the globe it is active.",
         "how": """
-- Move the **channel slider** (0–511) to flick through channels, or type a number.
+- Move the **channel slider** to flick through channels, or type a number.
 - **Click on the map** to inspect a point: you get that node's activation across processor steps and its most active channels there.
 - Colours: orange and purple are opposite signs; white is close to zero.
 """,
@@ -161,24 +154,23 @@ SECTIONS = {
         "what": "PCA over all selected times together (EOF analysis): recurring patterns and how strongly they appear at each time.",
         "how": """
 - Maps show each pattern (PC) at each time; the line plot shows its strength in the region over time.
-- Patterns that explain a lot of variance and change smoothly over time are good candidates for weather features.
 """,
     },
     "series_correlation": {
-        "what": "Which weather variable does a latent channel follow? Correlation over time at every location.",
+        "what": "Which meteorological variable does a latent channel follow? Correlation over time at every location.",
         "how": """
-- At every mesh node, the channel's values over time are correlated with the weather variable at the nearest grid point.
+- At every mesh node, the channel's values over time are correlated with the meteorological variable at the nearest grid point.
 - **Red/blue** = positive/negative correlation. Values near ±1 mean the channel closely follows the variable there.
 - The ranking table compares several variables and levels inside your region.
-- Needs enough times (at least about 10) to be meaningful.
+- Needs several timesteps to be meaningful.
 """,
     },
     "series_persistence": {
-        "what": "Do the same channels stay important over time, and which channels change with the weather?",
+        "what": "Do the same channels stay important over time, and which channels change with the meteorological features?",
         "how": """
 - **Heatmap:** the rank of each top channel at every time (1 = most active). Rows that stay dark are persistent.
 - **Static vs dynamic:** for every channel, how much it varies over time compared with how much it varies across the globe.
-  Low values = static (mostly geography), high values = dynamic (weather).
+  Low values = static (mostly geography), high values = dynamic (meteorological features).
 """,
     },
     # ---------------- Export ----------------
@@ -201,7 +193,7 @@ SECTIONS = {
     "embedding": {
         "what": "A 2-D map of the latent space: every dot is a mesh node, and nodes with similar latent vectors are placed close together. Colours show clusters of similar nodes.",
         "how": """
-- **Input:** by default the PCA scores from the PCA step ("after PCA"); you can also use the top channels or all 512 channels.
+- **Input:** by default the PCA scores from the PCA step ("after PCA"); you can also use the top channels or all channels if you prefer.
 - **Clusters** are computed on the input (not on the 2-D picture), so all methods show the same groups and can be compared fairly.
 - **Drag a box** in the 2-D plot to highlight those nodes on the globe.
 - The global map shows which cluster every mesh node belongs to.
@@ -230,15 +222,15 @@ TOOLTIPS = {
     "date": "Forecast date (UTC). Only dates with latent data can be chosen.",
     "hour": "Forecast hour (UTC).",
     "proc_step": "Processor step P used for maps, histograms, similarity and PCA (16 = final internal state).",
-    "variable": "Weather variable shown on the maps.",
+    "variable": "Meteorological variable shown on the maps.",
     "level": "Pressure level of the variable (hPa).",
     "radius": "Radius of the region in degrees of great-circle distance (1° ≈ 111 km).",
     "lat": "Latitude of the region centre (−90 to 90).",
     "lon": "Longitude of the region centre (−180 to 180).",
-    "show_field": "Show the selected weather variable on the clickable map.",
+    "show_field": "Show the selected meteorological variable on the clickable map.",
     "n_pcs": "Number of principal components (C) to compute.",
     "cosine_ref": "Which latent vector of your region is compared with the rest of the globe.",
     "plot_style": "Detailed: titles, axes and labels. Paper: the clean style of the publication.",
-    "mode": "Guided region analysis follows the paper's workflow; Channel explorer shows any channel on the globe.",
+    "mode": "Guided region analysis finds channels corresponding to a specific region; Channel explorer shows any channel.",
     "time_mode": "Look at one forecast time, or step through a series of times.",
 }
