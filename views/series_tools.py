@@ -221,7 +221,7 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_
                     for i in range(scores.shape[2])},
             style=style, colors=ctx["colors"] + ["#35523A", "#CBB89D", "#4F6F57"], x_is_time=True,
             xlabel="Forecast time (UTC)", ylabel="mean PC score " + ("in region" if line_nodes is not None else "(globe)"),
-            title="Strength of each pattern over time", figsize=(9, 4), dpi=ctx["dpi"]),
+            title="Strength of each pattern over time", figsize=(9, 3.6), dpi=ctx["dpi"]),
             title="PCA over time: strength of each pattern over time", meta=base_meta)
 
     pcs = list(range(scores.shape[2]))
@@ -241,7 +241,7 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_
         panels.append(panel)
         titles.append(title)
         export.append(None)  # already offered in the PDF list by the viewer above
-    time_viewer(f"tv_{key}", times, panels, (result["signature"], pc, style, vl),
+    time_viewer(f"tv_{key}", times, panels, (result["signature"], pc, style, vl, circle is not None),
                 panel_titles=titles if extra_panels else None, export=export)
     st.markdown("**Channels that make up each principal component**")
     st.dataframe(result["loadings"], hide_index=True)
@@ -290,7 +290,7 @@ def tracking_section(ctx, region, center_lat, center_lon, circle, key="track", w
         result["maps"][i], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style, vlim=1.0,
         title=f"Similarity to the region's first-time fingerprint · forecast {times[i]:%Y-%m-%d %H} UTC",
         circle=circle, track=(t_lats[: i + 1], t_lons[: i + 1]), cbar_label="cosine similarity",
-        figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], style),
+        figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], style, circle is not None),
         export=[("Feature tracking: cosine similarity over time", meta)])
     col_line, col_tab = st.columns([2, 1])
     with col_line:

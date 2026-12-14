@@ -58,6 +58,7 @@ APP_DEFAULTS = {
     "processor_step_max": 16,
     "figsize": (11, 7),
     "figsize_hist": (7, 5),
+    "figsize_lines": (8, 4.2),  # line plots and histograms in half-width columns (legend on the right)
     "dpi": 100,
     "col_1_width": 3,
     "col_2_width": 2,

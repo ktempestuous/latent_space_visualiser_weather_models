@@ -89,8 +89,7 @@ SECTIONS = {
   The channels are chosen at the final step.
 - **Histogram:** how each channel's values are distributed over the whole globe at the processor
   step chosen in the sidebar.
-- **Maps:** each top channel on the globe. Orange and purple are opposite signs; white is close to
-  zero. Similar colours elsewhere suggest the model sees a similar feature there.
+- **Maps:** each top channel on the globe.
 """,
     },
     "step4": {
@@ -100,8 +99,6 @@ SECTIONS = {
 - **Green** = similar pattern (cosine similarity near +1), **purple** = opposite pattern (near −1),
   white = unrelated.
 - **Left:** only the top T channels are compared. **Right:** all 512 channels.
-- *Reference vector:* "first node in region" reproduces the paper; "nearest node to centre" and
-  "region mean" are often more intuitive.
 """,
     },
     "step5": {
@@ -155,16 +152,29 @@ SECTIONS = {
     },
     "series_region": {
         "what": "How the activation inside your region changes over time.",
-        "how": "Each line is one channel (or PC). Peaks show times when the feature is strongest in the region.",
+        "how": "Each line is one channel. Peaks show times when the feature is strongest in the region.",
     },
     "series_tracking": {
-        "what": "Follows the latent 'fingerprint' of your region through time to see where the feature moves "
-                "(cosine similarity, as in Step 4 for a single time).",
+        "what": "Takes the latent 'fingerprint' of your region at the first time and follows it through the "
+                "later times, to see where the model moves that feature (for example a trough travelling east).",
         "how": """
-- The reference is the region's latent vector at the first time.
-- At each later time the most similar mesh node near the previous position is found; the path is drawn on the map.
-- The search radius limits how far the feature may move between two frames.
-- If the similarity drops a lot, the feature has probably decayed or changed.
+**How the feature is tracked**
+1. **Fingerprint:** the latent vector (all 512 channels) of your region at the *first* time – of the first node
+   in the region, the node nearest to the centre, or the mean over the region (*Reference vector*).
+2. **Similarity maps:** at every time, the fingerprint is compared with the latent vector of every mesh node
+   using cosine similarity, as in Step 4. These are the maps in the date viewer: green = similar (near +1),
+   purple = opposite (near −1), white = unrelated (near 0).
+3. **Track:** it starts where the fingerprint was taken (★). At each next time, the app looks only within the
+   *search radius* around the previous position and moves to the most similar node there. Joining these
+   positions gives the black line on the map.
+
+**How to read it**
+- The black line shows where the feature has moved. A smooth track means the model keeps representing the same
+  feature while it moves.
+- The line plot and the table give the similarity at the tracked position for every time: close to 1 = the
+  feature is still clearly there; falling values = it weakens, changes shape, or the model encodes it differently.
+- If the track jumps around, the search radius may be too large (it jumps to another, similar feature); if it
+  lags behind, the radius may be too small for the time between frames (e.g. 12 hours or more).
 """,
     },
     "series_eof": {
@@ -214,8 +224,10 @@ together; $r = -1$: one rises when the other falls; $r = 0$: no linear relation.
 - Every plot currently on the page is listed, in the order shown. Click a name to include it, click it again to remove it.
 - A date viewer (time series) gives one page per time.
 - Creating the PDF draws the plots again, which takes a moment for many pages.
-- Only gridded ERA5 fields and colour-bar gradients are stored as images (at high resolution); lines, markers,
-  coastlines and text are vector graphics.
+- Everything is vector graphics (mesh maps, lines, coastlines, colour bars, text) except gridded ERA5 fields:
+  they are stored as an image at their native resolution – one pixel per 0.25° grid cell, without smoothing –
+  so the data are shown exactly. Drawing each of the ~1 million grid cells as a vector shape would make every
+  page hundreds of MB and very slow to open.
 """,
     },
     "share": {
@@ -278,6 +290,11 @@ TOOLTIPS = {
     "lat": "Latitude of the region centre (−90 to 90).",
     "lon": "Longitude of the region centre (−180 to 180).",
     "show_field": "Show a meteorological variable (ERA5) on the clickable map and next to the latent maps.",
+    "field_time_guided": "Initialisation: the weather the model starts from (6 h before the forecast time). "
+                         "Forecast time: the weather the model has to predict. The right map always shows the "
+                         "6-hour change between the two.",
+    "show_circle": "Draw the region circle on the latent and analysis maps (channels, similarity, PCA, clusters). "
+                   "The meteorological maps of Step 2 always show it.",
     "field_time": "Initialisation: the weather the model starts from (6 h before the forecast time). Forecast time: "
                   "the weather the model has to predict. 6-hour change: the difference between the two.",
     "n_pcs": "Number of principal components (C) to compute.",

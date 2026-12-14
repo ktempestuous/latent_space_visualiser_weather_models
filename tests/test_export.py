@@ -40,9 +40,16 @@ def test_pdf_pages_are_vector_graphics():
     assert pdf.startswith(b"%PDF")
     assert len(re.findall(rb"/Type\s*/Page\b", pdf)) == 1 + 1 + 2
     assert done == [1, 2, 3]
-    # everything is vector graphics except the colour-bar gradients (one small image per map)
+    assert b"/Subtype /Image" not in pdf  # mesh maps, colour bars and lines are all vector graphics
+
+
+def test_pdf_grid_field_at_native_resolution():
+    lat, lon = np.linspace(90, -90, 91), np.linspace(-180, 178, 180)
+    field = np.cos(np.radians(lat))[:, None] * np.ones(180)
+    pdf = build_pdf([{"title": "ERA5", "meta": {}, "pages": [(None, lambda: plot_map(field, lat, lon, kind="field"))]}],
+                    {"Model": "test"})
     sizes = [(int(w), int(h)) for w, h in re.findall(rb"/Subtype /Image /Width (\d+) /Height (\d+)", pdf)]
-    assert len(sizes) == 2 and all(w < 100 for w, h in sizes)
+    assert sizes == [(180, 91)]  # one pixel per grid cell; the colour bar is vector
 
 
 def test_gif_places_panels_side_by_side():

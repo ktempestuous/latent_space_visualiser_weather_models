@@ -217,7 +217,7 @@ def embedding_section(ctx, sources, latents, region=None, circle=None, times=Non
     # ---------- linked cluster map ----------
     st.markdown("**Clusters on the globe** (grey: not in the sample or no cluster)"
                 + (" – nodes selected in the plot above are outlined." if len(selected) else ""))
-    sig = (state["cluster_sig"], style, hash(selected.tobytes()))
+    sig = (state["cluster_sig"], style, hash(selected.tobytes()), circle is not None)
     cluster_name = CLUSTER_METHODS[state['cluster_sig'][1]].split(' ')[0]
     meta = {"Input": sources.get(state["input_sig"][1], {}).get("label"),
             "Clustering": CLUSTER_METHODS[state["cluster_sig"][1]], "Number of clusters": n_clusters,

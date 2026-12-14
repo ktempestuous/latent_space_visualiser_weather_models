@@ -233,16 +233,19 @@ Important notes:
 
 ### Step 2 — Select Region
 
-* Choose variable and level
+* Choose variable and level, and whether the left map shows it at the initialisation or at the forecast
+  time (the right map shows the 6-hour change)
 * Click on the map to select the geographic location (or type exact coordinates)
 * Define analysis radius
+* Optionally hide the region circle on the latent and analysis maps (sidebar)
 
 ### Step 3 — Extract Latents
 
 * Loads latent representations
 * Identifies top activated channels
 * Visualises global activations
-* Time series: activation in the region over time and channel–ERA5 correlation
+* Time series: activation in the region over time, the channel maps next to the meteorological field, and
+  channel–ERA5 correlation
 
 ### Step 4 — Cosine Similarity
 
@@ -254,7 +257,7 @@ Important notes:
 * Fits PCA on selected region
 * Projects components globally
 * Displays dominant latent features
-* Time series: PCA over all selected times (EOF analysis)
+* Time series: PCA over all selected times (EOF analysis), shown next to the meteorological field
 
 ### Step 6 — Embedding & Clusters
 

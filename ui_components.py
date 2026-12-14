@@ -158,18 +158,19 @@ def workflow_status(steps):
 # Figures: render once, show as cached PNG, collect for export
 # =========================================================
 
-def show_figure(key, signature, build, *, title=None, meta=None, export=True, caption=None):
+def show_figure(key, signature, build, *, title=None, meta=None, export=True, caption=None, width="stretch"):
     """
     Show a figure built by build() (a matplotlib Figure). The PNG is cached under
     `key` and only rebuilt when `signature` changes, so reruns are fast.
     title/meta: name and settings of the plot in "Save plots as PDF".
+    width: "stretch" (fill the column) or "content" (natural size, for wide plots on wide screens).
     """
     cache = st.session_state.setdefault("_fig_cache", {})
     entry = cache.get(key)
     if entry is None or entry[0] != signature:
         cache[key] = (signature, fig_to_png(build()))
     png = cache[key][1]
-    st.image(png, caption=caption, width="stretch")
+    st.image(png, caption=caption, width=width)
     if export:
         export_pdf.register(key, title or caption or key, [(None, build)], meta, signature)
     return png

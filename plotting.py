@@ -210,8 +210,11 @@ def draw_map(
             vmax = None
             vmin_, vmax_ = vlim if vlim is not None else (np.nanmin(values), np.nanmax(values))
             norm = plt.Normalize(vmin=vmin_, vmax=vmax_)
+        # On plate carrée axes the data coordinates are lon/lat: draw the grid directly, so cartopy does not
+        # regrid it (exact grid cells, faster; one pixel per grid cell in the PDF export)
+        native = ax.projection == ccrs.PlateCarree()
         img = ax.imshow(image, extent=extent, origin="upper", cmap=cmap, norm=norm,
-                        transform=ccrs.PlateCarree(), interpolation="nearest", zorder=1)
+                        transform=ax.transData if native else ccrs.PlateCarree(), interpolation="nearest", zorder=1)
         if centred:
             mappable = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
             mappable.set_array([])
@@ -297,13 +300,19 @@ def plot_lines(x, series, *, style="detailed", title="", xlabel="", ylabel="", c
         fig.autofmt_xdate()
     if style == "paper":
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(fontsize=8, frameon=False, ncol=2, title=legend_title)
     else:
         ax.set_title(title)
         ax.grid(alpha=0.3)
-        ax.legend(fontsize=9, title=legend_title)
+    _legend_outside(ax, len(series), legend_title)
     fig.tight_layout()
     return fig
+
+
+def _legend_outside(ax, n_series, title=None):
+    """Legend to the right of the plot (never on top of the lines); none for a single unnamed line."""
+    if n_series > 1 or title:
+        ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=9, frameon=False, title=title,
+                  ncol=2 if n_series > 12 else 1)
 
 
 def plot_histograms(series, *, style="detailed", title="", xlabel="", ylabel="Density",
@@ -317,10 +326,9 @@ def plot_histograms(series, *, style="detailed", title="", xlabel="", ylabel="De
     ax.set_ylabel(ylabel)
     if style == "paper":
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(fontsize=8, frameon=False, ncol=2)
     else:
         ax.set_title(title)
-        ax.legend(fontsize=9)
+    _legend_outside(ax, len(series))
     fig.tight_layout()
     return fig
 

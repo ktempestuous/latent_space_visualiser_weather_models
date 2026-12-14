@@ -3,7 +3,8 @@
 # "Save plots as PDF": every plot shown on the page registers itself here with
 # its title, the function(s) that draw it and the settings used to make it. At
 # the bottom of the page the user picks plots; each is drawn again and saved as
-# vector graphics on its own PDF page, with its title above and its settings
+# vector graphics on its own PDF page (gridded ERA5 fields as native-resolution
+# images), with its title above and its settings
 # below. This is a record of an analysis, not a publication figure (that is the
 # "Paper figure" section).
 
@@ -16,7 +17,6 @@ import streamlit as st
 from matplotlib.backends.backend_pdf import PdfPages
 
 COVER_SIZE = (11.69, 8.27)  # A4 landscape, inches
-RASTER_DPI = 200            # resolution of image parts (ERA5 fields); everything else is vector
 _ITEMS = "_export_items"
 
 
@@ -66,6 +66,18 @@ def _cover(chosen, common_meta):
     return fig
 
 
+def _vectorise(fig):
+    """
+    Colour bars as vector graphics (matplotlib rasterises long gradients by default), and gridded fields
+    embedded at their native resolution: one image pixel per grid cell, no resampling or smoothing.
+    """
+    for ax in fig.axes:
+        for image in ax.images:
+            image.set_interpolation("none")
+        for collection in ax.collections:
+            collection.set_rasterized(False)
+
+
 def _annotate(fig, title, label, meta_lines):
     """Title (and time) just above the drawn plot, settings just below it; the page is cropped to fit them."""
     width, height = fig.get_size_inches()
@@ -94,10 +106,11 @@ def build_pdf(chosen, common_meta, progress=None):
         for item in chosen:
             for label, draw in item["pages"]:
                 fig = draw()
+                _vectorise(fig)
                 width_chars = max(60, int(fig.get_size_inches()[0] * 14))
                 meta_lines = _lines(item["meta"], width_chars) + [""] + _lines(common_meta, width_chars)
                 _annotate(fig, item["title"], label, meta_lines)
-                pdf.savefig(fig, bbox_inches="tight", pad_inches=0.3, dpi=RASTER_DPI)
+                pdf.savefig(fig, bbox_inches="tight", pad_inches=0.3)
                 plt.close(fig)
                 done += 1
                 if progress:

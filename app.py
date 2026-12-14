@@ -203,6 +203,7 @@ ctx = {
     "latent_dim": APP_DEFAULTS["latent_dim"],
     "figsize": APP_DEFAULTS["figsize"],
     "figsize_hist": APP_DEFAULTS["figsize_hist"],
+    "figsize_lines": APP_DEFAULTS["figsize_lines"],
     "dpi": APP_DEFAULTS["dpi"],
 }
 
