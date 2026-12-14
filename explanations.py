@@ -9,7 +9,7 @@
 APP_SUBTITLE = "Explore what AI weather models encode in their latent space"
 
 HOW_TO_USE = """
-**What is this tool?** AI weather models such as GraphCast, mostly consist of an encoder, which encodes the real atmospheric data into a *latent space*, a processor, which iterates on this latent data, and a decoder which brings it back to atmospheric variables we understand. and decoder. This app lets you look inside the representations of the processor's latent space, and relate it to meteorological features.
+**What is this tool?** AI weather models such as GraphCast, mostly consist of an encoder, which encodes the real atmospheric data into a *latent space*, a processor, which iterates on this latent data, and a decoder which brings it back to atmospheric variables we understand. This app lets you look inside the representations of the processor's latent space, and relate it to meteorological features.
 
 **Two ways to explore** (switch at the top of the page):
 - **Guided region analysis** - click a region on the map, find the latent channels that are most
