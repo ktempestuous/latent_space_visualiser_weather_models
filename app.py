@@ -17,14 +17,20 @@ from data_loading import (  # noqa: E402
     load_latent_series,
     mesh_latlon,
 )
+import export_pdf  # noqa: E402
 from explanations import APP_SUBTITLE, GLOSSARY, HOW_TO_USE, SECTIONS  # noqa: E402
+from plotting import PLOT_COLORS  # noqa: E402
 from ui_components import (  # noqa: E402
-    THEMES,
+    FORECAST_STEP_HOURS,
+    MODE_LABELS,
+    SERIES_INTERVALS,
     apply_paper_case,
-    apply_theme_css,
     apply_url_settings,
     clear_figures,
+    export_section,
+    init_time,
     series_time_picker,
+    share_link,
     single_time_picker,
     tip,
     top_controls,
@@ -46,6 +52,15 @@ st.markdown(
     .main h1 { margin-bottom: 0.2rem; }
     .main h2 { margin-top: 1.2rem; margin-bottom: 0.4rem; }
     .main p { line-height: 1.6; }
+    /* Light/dark mode is Streamlit's own theme (.streamlit/config.toml). The dark theme's accent colour is
+       light (cream), so text on primary buttons must be dark there; light-dark() follows the active theme. */
+    [data-testid^="stBaseButton-primary"], [data-testid^="stBaseButton-primary"] * {
+        color: light-dark(#FFFFFF, #102019) !important;
+    }
+    /* Keep the white tick of checked boxes visible in both themes */
+    [data-baseweb="checkbox"]:has(input:checked) > span {
+        background-color: #5E7F65 !important; border-color: #5E7F65 !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -53,15 +68,13 @@ st.markdown(
 st.markdown(
     f"""
     <h1 style='text-align: center; margin-bottom: 0.2rem;'>AI weather model latent space visualiser</h1>
-    <p style='text-align: center; font-size: 1.15rem; color: #666; margin-top: 0;'>{APP_SUBTITLE}</p>
+    <p style='text-align: center; font-size: 1.15rem; opacity: 0.75; margin-top: 0;'>{APP_SUBTITLE}</p>
     """,
     unsafe_allow_html=True,
 )
 
 ss = st.session_state
-ss.setdefault("theme_mode", "light")
-theme = THEMES[ss["theme_mode"]]
-apply_theme_css(theme)
+export_pdf.start_run()  # plots register themselves for "Save plots as PDF" during this run
 
 _, help_col = st.columns([6, 1])
 with help_col.popover("ⓘ How to use", width="stretch"):
@@ -90,11 +103,9 @@ mode, time_mode, style = top_controls(modes=("guided", "explorer"), time_modes=(
 if PAPER_SETTINGS["model"] in MODELS:
     with st.sidebar.expander("📖 Reproduce a paper case"):
         st.caption(SECTIONS["presets"]["what"] + " " + SECTIONS["presets"]["how"])
-        case = st.selectbox("Case", list(PAPER_CASES), format_func=lambda c: PAPER_CASES[c]["label"],
-                            key="paper_case", label_visibility="collapsed")
-        if st.button("Apply", key="apply_paper_case"):
-            ss["_pending_preset"] = case
-            st.rerun()
+        st.selectbox("Case", list(PAPER_CASES), format_func=lambda c: PAPER_CASES[c]["label"],
+                     key="paper_case", label_visibility="collapsed")
+        st.button("Apply", key="apply_paper_case", on_click=lambda: ss.update(_pending_preset=ss["paper_case"]))
 
 st.sidebar.markdown("## Step 1 Settings")
 model_key = st.sidebar.selectbox("Select model", list(MODELS), format_func=lambda k: MODELS[k]["label"],
@@ -162,6 +173,7 @@ if (load_clicked or ss.pop("_auto_load", False)) and selected_time is not None:
             ss["series"] = {
                 "times": series_times,
                 "step": int(ss["series_step"]),
+                "interval": int(ss["series_interval"]),
                 "latents": latents,  # (times, nodes, latent_dim)
                 "id": f"{model_key}|{series_times[0]}|{series_times[-1]}|{len(series_times)}|{ss['series_step']}|{use_translator}",
             }
@@ -184,8 +196,7 @@ ctx = {
     "time_mode": time_mode,
     "series": ss.get("series") if time_mode == "series" else None,
     "style": style,
-    "theme": theme,
-    "colors": theme["plot_cat"],
+    "colors": PLOT_COLORS,
     "mesh_lat": mesh_lat,
     "mesh_lon": mesh_lon,
     "batch_num": APP_DEFAULTS["batch_num"],
@@ -201,10 +212,38 @@ if ss.get("_preset_info") and ss.get("era5_ready") and mode == "guided":
     st.info(f"📖 Paper case loaded: {ss['_preset_info']}. Press **Use selected area** in Step 2, "
             "then the buttons of the following steps.")
 view.render(ctx)
-write_url_settings(mode, time_mode, style, model_key)
+
+
+def common_metadata():
+    """Settings shared by every plot, printed in the PDF."""
+    meta = {"Model": model_cfg["label"], "Analysis": MODE_LABELS[mode]}
+    if ctx["series"]:
+        times = ctx["series"]["times"]
+        meta["Forecast times"] = (f"{len(times)} times, {times[0]:%Y-%m-%d %H} → {times[-1]:%Y-%m-%d %H} UTC, "
+                                  f"every {SERIES_INTERVALS.get(ctx['series']['interval'], '?')}")
+        meta["Initialisation"] = f"{FORECAST_STEP_HOURS} h before each forecast time"
+        meta["Processor step (P)"] = ctx["series"]["step"]
+    elif ss.get("selected_flt_time") is not None:
+        t = ss["selected_flt_time"]
+        meta["Forecast time"] = f"{t:%Y-%m-%d %H:%M} UTC"
+        meta["Initialisation"] = f"{init_time(t):%Y-%m-%d %H:%M} UTC ({FORECAST_STEP_HOURS}-hour forecast)"
+    meta["Translator"] = "on" if ss.get("use_translator") else "off"
+    meta["Plot style"] = style
+    return meta
+
+
+if ss.get("era5_ready"):
+    st.divider()
+    first = ctx["series"]["times"][0] if ctx["series"] else ss["selected_flt_time"]
+    export_section(common_metadata(), file_stem=f"latent_plots_{model_key}_{first:%Y%m%d%H}")
+url_params = write_url_settings(mode, time_mode, style, model_key)
 
 # ---------------------------------------------------------
-# SIDEBAR: THEME (last, so the analysis settings stay on top)
+# SIDEBAR (bottom): shareable link and light/dark mode
 # ---------------------------------------------------------
 st.sidebar.divider()
-st.sidebar.radio("Theme", options=["light", "dark"], key="theme_mode", horizontal=True)
+with st.sidebar.expander("🔗 Share this view"):
+    st.caption(SECTIONS["share"]["what"])
+    st.code(share_link(url_params), language=None, wrap_lines=True)
+st.sidebar.caption("🌓 **Light or dark mode:** open the ⋮ menu at the top right of the page → *Settings* → "
+                   "choose the app theme.")

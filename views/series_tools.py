@@ -14,6 +14,7 @@ from analysis import (
     eof_pca,
     era5_at_nodes,
     nearest_node,
+    pc_summary,
     pca_loadings_table,
     pearson_over_time,
     reference_vector,
@@ -22,8 +23,10 @@ from analysis import (
     variable_ranking,
 )
 from data_loading import era5_to_mesh_index, load_era5_field, load_era5_series
+from explanations import LOADINGS_CAPTION
 from plotting import plot_channel_scores, plot_heatmap, plot_lines, plot_map
-from ui_components import explain, series_vlim, show_figure, time_viewer, tip
+from time_player import time_viewer
+from ui_components import explain, series_vlim, show_figure, tip, viewer_hint
 
 HOURS_BEFORE = 6
 DEFAULT_RANKING_VARIABLES = [
@@ -125,23 +128,29 @@ def persistence_section(ctx, channels, latent_region=None, key="pers"):
     st.markdown("### Channel persistence")
     explain("series_persistence")
     channels = [int(c) for c in channels]
+    meta = {"Channels": ", ".join(map(str, channels))}
     if latent_region is not None:
         ranks = channel_ranks(latent_region, channels)
+        st.markdown("**Rank over time** – is each top channel persistently important in your region?")
         show_figure(f"fig_series_{key}_ranks", (series["id"], tuple(channels), latent_region.shape, style),
                     lambda: plot_heatmap(ranks, [f"Ch {c}" for c in channels], [f"{t:%m-%d %H}" for t in times],
                                          style=style, title="Rank of each top channel in the region (1 = most active)",
-                                         cbar_label="rank", figsize=(11, 0.45 * len(channels) + 2), dpi=ctx["dpi"]))
+                                         cbar_label="rank", figsize=(11, 0.45 * len(channels) + 2), dpi=ctx["dpi"]),
+                    title="Channel persistence: rank of each top channel in the region over time", meta=meta)
     scores = dynamic_scores(ctx)
     values = scores["Dynamic score"].to_numpy()
+    st.markdown("**Static or dynamic?** – the dynamic score of all 512 channels (selected channels highlighted)")
     show_figure(f"fig_series_{key}_scores", (series["id"], tuple(channels), style), lambda: plot_channel_scores(
         values, channels, style=style, ylabel="dynamic score (time / space variation)",
-        title="Static (low) vs dynamic (high) channels – highlighted: selected channels", dpi=ctx["dpi"]))
+        title="Static (low) vs dynamic (high) channels – highlighted: selected channels", dpi=ctx["dpi"]),
+        title="Channel persistence: dynamic score of every channel", meta=meta)
     median = np.nanmedian(values)
     table = scores.loc[channels, ["Channel", "Dynamic score", "Temporal std", "Spatial std"]].copy()
     table["Type"] = np.where(table["Dynamic score"] < 0.5 * median, "static",
                              np.where(table["Dynamic score"] > 1.5 * median, "dynamic", "intermediate"))
     st.dataframe(table.round(3), hide_index=True)
-    st.caption(f"'static' / 'dynamic' = score below half / above 1.5 × the median of all channels ({median:.3f}).")
+    st.caption(f"Dynamic score = change over time ÷ difference between places. 'static' / 'dynamic' = score below "
+               f"half / above 1.5 × the median of all 512 channels ({median:.3f}).")
     with st.expander("All 512 channels"):
         st.dataframe(scores.sort_values("Dynamic score").round(4), hide_index=True, height=300)
 
@@ -176,7 +185,11 @@ def correlation_section(ctx, channels, region=None, circle=None, key="corr", def
                 lambda: plot_map(r, ctx["mesh_lat"], ctx["mesh_lon"], kind="correlation", style=style, vlim=1.0,
                                  title=f"Correlation over time: channel {ch} vs {CORRELATE_WITH[kind].replace('the variable', var_label(var, level))}",
                                  circle=circle, region_nodes=region, cbar_label="correlation r",
-                                 figsize=ctx["figsize"], dpi=ctx["dpi"]))
+                                 figsize=ctx["figsize"], dpi=ctx["dpi"]),
+                title=f"Correlation over time: channel {ch} vs ERA5 {var_label(var, level)}"
+                      + (" (6-hour change)" if kind == "residual" else ""),
+                meta={"Channel": ch, "Weather variable": f"ERA5 {var_label(var, level)}",
+                      "Correlated with": CORRELATE_WITH[kind]})
     if region is not None and len(region):
         st.caption(f"Mean r in the region: {np.nanmean(r[region]):+.2f} · mean |r|: {np.nanmean(np.abs(r[region])):.2f}")
 
@@ -214,12 +227,11 @@ def correlation_section(ctx, channels, region=None, circle=None, key="corr", def
 # EOF-style PCA over time
 # =========================================================
 
-def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof"):
-    """PCA fitted on all selected times together (EOF analysis)."""
+def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_meta=None):
+    """PCA fitted on all selected times together (EOF analysis). The caller shows the section explanation."""
     ss = st.session_state
     style, series = ctx["style"], ctx["series"]
     times, latents = series["times"], series["latents"]
-    explain("series_eof")
     c1, c2 = st.columns([1, 3])
     ss.setdefault(f"{key}_n_pcs", 6)
     n_pcs = c1.number_input("Number of PCs (C)", 2, 64, step=1, key=f"{key}_n_pcs", help=tip("n_pcs"))
@@ -243,7 +255,9 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof"):
     if result["signature"] != signature:
         st.warning("Settings changed – press **Do PCA over time** again to update.")
 
-    scores = result["scores"]  # (times, nodes, C)
+    scores, pca = result["scores"], result["pca"]  # scores: (times, nodes, C)
+    base_meta = {"PCA fitted on": f"{where}, all {len(times)} times, processor step {series['step']}",
+                 "Number of PCs (C)": scores.shape[2], **(where_meta or {})}
     col_tab, col_line = st.columns([1, 2])
     col_tab.dataframe(result["explained"], hide_index=True)
     line_nodes = region if region is not None and len(region) else None
@@ -253,19 +267,24 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof"):
                     for i in range(scores.shape[2])},
             style=style, colors=ctx["colors"] + ["#35523A", "#CBB89D", "#4F6F57"], x_is_time=True,
             xlabel="Forecast time (UTC)", ylabel="mean PC score " + ("in region" if line_nodes is not None else "(globe)"),
-            title="Strength of each pattern over time", figsize=(9, 4), dpi=ctx["dpi"]))
+            title="Strength of each pattern over time", figsize=(9, 4), dpi=ctx["dpi"]),
+            title="PCA over time: strength of each pattern over time", meta=base_meta)
 
     pcs = list(range(scores.shape[2]))
     if ss.get(f"{key}_map_pc") not in pcs:
         ss[f"{key}_map_pc"] = 0
     pc = st.selectbox("PC shown on the map", pcs, format_func=lambda i: f"PC{i}", key=f"{key}_map_pc")
     vl = series_vlim(scores[:, :, pc], centred=True) if ss.get("series_fixed_scale", True) else None
+    viewer_hint()
     time_viewer(f"tv_{key}", times, lambda i: plot_map(
         scores[i, :, pc], ctx["mesh_lat"], ctx["mesh_lon"], kind="pca", style=style,
-        title=f"PC{pc} at {times[i]:%Y-%m-%d %H UTC}", circle=circle, region_nodes=region, vlim=vl,
-        cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], pc, style, vl))
-    st.markdown("**Top contributing latent channels per principal component**")
+        title=f"PC{pc} · forecast {times[i]:%Y-%m-%d %H} UTC", circle=circle, region_nodes=region, vlim=vl,
+        cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], pc, style, vl),
+        export=[(f"PC {pc} map over time (PCA over time)",
+                 {"Principal component": f"PC{pc}", **pc_summary(pca, pc), **base_meta})])
+    st.markdown("**Channels that make up each principal component**")
     st.dataframe(result["loadings"], hide_index=True)
+    st.caption(LOADINGS_CAPTION)
     return True
 
 
@@ -273,11 +292,11 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof"):
 # Feature tracking (cosine similarity over time)
 # =========================================================
 
-def tracking_section(ctx, region, center_lat, center_lon, circle, key="track"):
+def tracking_section(ctx, region, center_lat, center_lon, circle, key="track", where_meta=None):
+    """Feature tracking over time. The caller shows the section explanation."""
     ss = st.session_state
     style, series = ctx["style"], ctx["series"]
     times, latents = series["times"], series["latents"]
-    explain("series_tracking")
     c1, c2 = st.columns([2, 1])
     ss.setdefault("cosine_reference", "first")
     ref_mode = c1.radio("Reference vector (at the first time)", list(COSINE_REFERENCES),
@@ -303,17 +322,22 @@ def tracking_section(ctx, region, center_lat, center_lon, circle, key="track"):
 
     nodes = result["nodes"]
     t_lats, t_lons = ctx["mesh_lat"][nodes], ctx["mesh_lon"][nodes]
+    meta = {"Reference vector": f"{COSINE_REFERENCES[ref_mode]}, at the first time",
+            "Search radius per time": f"{search:g}°", **(where_meta or {})}
+    viewer_hint()
     time_viewer(f"tv_{key}", times, lambda i: plot_map(
         result["maps"][i], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style, vlim=1.0,
-        title=f"Similarity to the region's first-time fingerprint · {times[i]:%Y-%m-%d %H UTC}",
+        title=f"Similarity to the region's first-time fingerprint · forecast {times[i]:%Y-%m-%d %H} UTC",
         circle=circle, track=(t_lats[: i + 1], t_lons[: i + 1]), cbar_label="cosine similarity",
-        figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], style))
+        figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], style),
+        export=[("Feature tracking: cosine similarity over time", meta)])
     col_line, col_tab = st.columns([2, 1])
     with col_line:
         show_figure(f"fig_track_{key}_sim", (result["signature"], style), lambda: plot_lines(
             times, {"best match": result["similarity"]}, style=style, colors=ctx["colors"], x_is_time=True,
             xlabel="Forecast time (UTC)", ylabel="cosine similarity", title="Similarity of the tracked feature",
-            figsize=(8, 3.5), dpi=ctx["dpi"]))
+            figsize=(8, 3.5), dpi=ctx["dpi"]),
+            title="Feature tracking: similarity of the tracked feature over time", meta=meta)
     col_tab.dataframe(pd.DataFrame({"Time (UTC)": [f"{t:%Y-%m-%d %H}" for t in times], "Lat": np.round(t_lats, 1),
                                     "Lon": np.round(t_lons, 1), "Similarity": np.round(result["similarity"], 2)}),
                       hide_index=True, height=300)

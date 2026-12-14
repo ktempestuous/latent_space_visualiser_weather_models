@@ -127,16 +127,32 @@ def fit_pca(X_fit, n_pcs, X_transform=None):
     return pca, scores, explained
 
 
+ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"]
+
+
 def pca_loadings_table(pca, n_channels=6):
-    """Top contributing latent channels per PC, as in the original app."""
+    """
+    The channels with the largest weight (loading) in each PC, strongest first.
+    Each cell reads "channel (weight)"; the weights of one PC are the entries of its
+    unit-length direction vector in channel space (their squares sum to 1).
+    """
     rows = []
     for pc_idx, loadings in enumerate(pca.components_):
         top = np.argsort(np.abs(loadings))[::-1][:n_channels]
         row = {"PC": f"PC{pc_idx}"}
-        for rank, ch in enumerate(top, start=1):
-            row[f"Ch {rank}"] = f"{ch} ({loadings[ch]:+.3f})"
+        for rank, ch in enumerate(top):
+            row[ORDINALS[rank]] = f"{ch} ({loadings[ch]:+.3f})"
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def pc_summary(pca, pc, n_channels=4):
+    """One line for a PC: explained variance and its strongest channels (for the PDF)."""
+    loadings = pca.components_[pc]
+    top = np.argsort(np.abs(loadings))[::-1][:n_channels]
+    channels = ", ".join(f"{ch} ({loadings[ch]:+.3f})" for ch in top)
+    return {"Explained variance": f"{pca.explained_variance_ratio_[pc] * 100:.1f} %",
+            "Strongest channels (weight)": channels}
 
 
 # =========================================================

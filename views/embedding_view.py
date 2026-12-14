@@ -22,7 +22,8 @@ from embedding import (
 )
 from explanations import SECTIONS
 from plotting import cluster_colors, plot_embedding_grid, plot_map
-from ui_components import choice, explain, section, show_figure, time_viewer
+from time_player import time_viewer
+from ui_components import choice, section, show_figure, viewer_hint
 
 alt.data_transformers.disable_max_rows()
 
@@ -217,18 +218,25 @@ def embedding_section(ctx, sources, latents, region=None, circle=None, times=Non
     st.markdown("**Clusters on the globe** (grey: not in the sample or no cluster)"
                 + (" – nodes selected in the plot above are outlined." if len(selected) else ""))
     sig = (state["cluster_sig"], style, hash(selected.tobytes()))
+    cluster_name = CLUSTER_METHODS[state['cluster_sig'][1]].split(' ')[0]
+    meta = {"Input": sources.get(state["input_sig"][1], {}).get("label"),
+            "Clustering": CLUSTER_METHODS[state["cluster_sig"][1]], "Number of clusters": n_clusters,
+            "Points selected in the 2-D plot": int(len(selected)) or None}
     if n_times == 1:
         sel_nodes = node_idx[selected]
         show_figure(f"fig_emb_{key}_map", sig, lambda: plot_map(
             labels_all[0], ctx["mesh_lat"], ctx["mesh_lon"], kind="cluster", style=style, categories=n_clusters,
-            title=f"Clusters ({CLUSTER_METHODS[state['cluster_sig'][1]].split(' ')[0]})", circle=circle,
-            highlight=sel_nodes, cbar_label="cluster", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+            title=f"Clusters ({cluster_name})", circle=circle,
+            highlight=sel_nodes, cbar_label="cluster", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            title=f"Clusters on the globe ({cluster_name})", meta=meta)
     else:
+        viewer_hint()
         time_viewer(f"tv_{key}_clusters", times, lambda i: plot_map(
             labels_all[i], ctx["mesh_lat"], ctx["mesh_lon"], kind="cluster", style=style, categories=n_clusters,
-            title=f"Clusters at {times[i]:%Y-%m-%d %H UTC}", circle=circle,
+            title=f"Clusters · forecast {times[i]:%Y-%m-%d %H} UTC", circle=circle,
             highlight=node_idx[selected][t_idx[selected] == i], cbar_label="cluster",
-            figsize=ctx["figsize"], dpi=ctx["dpi"]), sig)
+            figsize=ctx["figsize"], dpi=ctx["dpi"]), sig,
+            export=[(f"Clusters on the globe over time ({cluster_name})", meta)])
 
     st.markdown("**Cluster summary**")
     flat_latents = latents.reshape(-1, latents.shape[-1])
@@ -302,7 +310,11 @@ def _show_comparison(ctx, state, labels, key):
     sig = (state["cluster_sig"], ctx["style"], tuple(sorted((k, v["params_sig"]) for k, v in state["embeddings"].items())))
     show_figure(f"fig_emb_{key}_compare", sig, lambda: plot_embedding_grid(
         {name: (e["Y"], f"{e['seconds']:.1f} s") for name, e in done.items()}, labels, style=ctx["style"],
-        dpi=ctx["dpi"]))
+        dpi=ctx["dpi"]),
+        title="Embedding methods compared",
+        meta={"Methods": ", ".join(done), "Points": len(state["X"]),
+              **{f"{name} scores": ", ".join(f"{k} {v:.2f}" for k, v in e["scores"].items())
+                 for name, e in done.items()}})
     table = pd.DataFrame([{"Method": name, "Run time (s)": round(e["seconds"], 1),
                            **{k: round(v, 3) for k, v in e["scores"].items()}} for name, e in done.items()])
     st.dataframe(table, hide_index=True)

@@ -99,7 +99,9 @@ If you want to modify parameters, add new models, or adapt the data loading, the
 | `analysis.py` | Region selection, top channels, cosine similarity, PCA and the time-series analyses |
 | `embedding.py` | PaCMAP, t-SNE, UMAP, TriMap, clustering and quality scores |
 | `plotting.py` | All figures, in the *detailed* and *paper* styles |
-| `ui_components.py` | Theme, map picker, date viewer, figure cache, PDF/GIF export |
+| `ui_components.py` | Map picker, time pickers, figure cache, "Save plots as PDF" section, shareable links |
+| `time_player.py` | Date viewer for time series: the maps are drawn once and played back in the browser |
+| `export_pdf.py` | Builds the PDF of the chosen plots, each with the settings used to make it |
 | `explanations.py` | All explanatory texts and tooltips shown in the app |
 | `views/guided.py`, `views/explorer.py` | The two ways of exploring; `views/series_tools.py` and `views/embedding_view.py` are shared sections |
 
@@ -265,26 +267,39 @@ Important notes:
 
 * Flick through latent channels and processor steps
 * Click a point to see its activation across processor steps and its most active channels
+* Optionally show a weather field (ERA5) on the clickable map and next to the channel, at the initialisation,
+  at the forecast time or as the 6-hour change
 * PCA on the globe or a clicked region, and embeddings
 * Time series: the channel over time, correlation with ERA5 variables, static vs dynamic score, PCA over time
 
 ### Time Series
 
-* Step through the times with the slider or press play; the colour scale is the same for all times
-* **Analyse this time on its own** opens the current frame in single-time mode
-* **Make GIF** saves an animation
+* Step through the times with the slider (or the ← → keys) or press play; the colour scale is the same for all times
+* The maps of all times are drawn once (with a progress bar) and then played back in the browser, so playing
+  and flicking are smooth; several maps (e.g. a channel and a weather field) share one slider
+* **Analyse this time on its own** opens the time shown in single-time mode
+* **Download as GIF** saves an animation
+
+### Times
+
+All dates and times chosen in the app are **forecast times**: the time the model forecasts. The model starts
+6 hours earlier (the **initialisation**). Latent maps show the model's internal state during this 6-hour
+forecast; every ERA5 map says whether it shows the initialisation, the forecast time or the 6-hour change.
 
 ---
 
 ## Output
 
-The application allows exporting results as a PDF report, including:
+* **Save plots as PDF** (bottom of the page): pick any of the plots on the page; each gets its own page
+  together with the settings used to make it (model, times, region, channel, processor step, ...).
+  Date viewers give one page per time.
+* **Paper figure**: multi-panel figures in the style of the publication, as PNG or PDF.
+* Time series can be saved as GIF animations.
+* **Shareable links**: the web address of the page always contains the current settings; copy it (or use
+  **🔗 Share this view** in the sidebar) to open the same view elsewhere.
 
-* Selected parameters
-* Generated figures
-* PCA summaries
-
-Time series can be exported as GIF animations, and paper-style multi-panel figures as PNG or PDF.
+**Light or dark mode:** use the ⋮ menu at the top right → *Settings* (by default the app follows your
+computer's setting). Both themes are defined in `.streamlit/config.toml`.
 
 ---
 

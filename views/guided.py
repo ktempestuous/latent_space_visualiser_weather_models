@@ -15,33 +15,33 @@ from analysis import (
     fit_pca,
     geodesic_circle,
     nearest_node,
+    pc_summary,
     pca_loadings_table,
     reference_vector,
     top_channels,
 )
 from data_loading import load_era5_pair, load_latent_step, load_latents
+from explanations import LOADINGS_CAPTION
 from plotting import plot_histograms, plot_lines, plot_map
+from time_player import time_viewer
 from ui_components import (
-    build_pdf,
     clear_figures,
     explain,
+    init_time,
+    loaded_banner,
     map_picker,
+    region_meta,
     section,
     series_vlim,
     show_figure,
-    time_viewer,
     tip,
+    viewer_hint,
 )
 from views.embedding_view import embedding_section
 from views.paper_figure import paper_figure_section, pc_title
 from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, tracking_section
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
-EXPORT_ORDER = (
-    ["fig_era", "fig_res", "fig_line", "fig_hist_top"]
-    + [f"fig_latents_{i}" for i in range(18)]
-    + ["fig_S_c_topN", "fig_S_c"]
-)
 
 
 def status():
@@ -69,7 +69,6 @@ def reset_after(step):
         ss[f"step{s}_done"] = False
         ss[f"step{s}_signature"] = None
         clear_figures(STEP_FIGURES[s])
-        ss.pop(f"pdf_step{s}", None)
     ss.pop("emb_state", None)
     ss["emb_done"] = False
     clear_figures(["fig_emb_"])
@@ -82,12 +81,7 @@ def render(ctx):
         st.info("Choose a model and forecast time in the sidebar, then press **Load data**.")
         return
     series = ctx["series"]
-    if series:
-        times = series["times"]
-        st.success(f"Loaded {ctx['model_cfg']['label']}: {len(times)} times from {times[0]:%Y-%m-%d %H} to "
-                   f"{times[-1]:%Y-%m-%d %H} UTC at processor step {series['step']}.")
-    else:
-        st.success(f"Loaded {ctx['model_cfg']['label']} at {ss['selected_flt_time']:%Y-%m-%d %H:%M} UTC.")
+    loaded_banner(ctx)
     st.divider()
 
     region = _step2_series(ctx) if series else _step2(ctx)
@@ -144,29 +138,39 @@ def _step2(ctx):
     var, level, ldim = _variable_and_level(ss["era5_vars"])
     pair = load_era5_pair(cfg, t, var, level)
 
+    fit_time = init_time(t)
+    level_txt = f", for {ldim}={level:g}" if level is not None else ""
+    lvl = f" {level:g} hPa" if level is not None else ""
     lat0, lon0, radius, region = map_picker(
         ctx["mesh_lat"], ctx["mesh_lon"], key="overlay",
         field={"data": pair["fit"], "lat": pair["lat"], "lon": pair["lon"]},
+        field_label=f"ERA5 {var}{lvl} at initialisation ({fit_time:%Y-%m-%d %H} UTC)",
     )
     circle = geodesic_circle(lat0, lon0, radius)
     ss["circle"] = circle
 
-    fit_time = t - pd.Timedelta(hours=6)
-    level_txt = f", for {ldim}={level:g}" if level is not None else ""
     units = f" [{pair['units']}]" if pair["units"] else ""
     sig = (cfg["key"], str(t), var, level, lat0, lon0, radius, style)
+    meta = {"Weather variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
 
     col1, col2 = st.columns(2)
     with col1:
         show_figure("fig_era", sig, lambda: plot_map(
             pair["fit"], pair["lat"], pair["lon"], kind="field", style=style, circle=circle,
             title=f"f(t_init) | ERA5 ({var}) @ forecast initialisation ({fit_time:%Y-%m-%d %H:%M UTC}){level_txt}",
-            cbar_label=f"{var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+            cbar_label=f"{var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            title=f"ERA5 {var}{lvl} at initialisation", meta={**meta, "Shown": f"initialisation, {fit_time:%Y-%m-%d %H:%M} UTC"})
+        st.caption(f"ERA5 {var}{lvl} at the **initialisation**, {fit_time:%Y-%m-%d %H:%M} UTC "
+                   "(6 h before the forecast time).")
     with col2:
         show_figure("fig_res", sig, lambda: plot_map(
             pair["residual"], pair["lat"], pair["lon"], kind="residual", style=style, circle=circle,
-            title=f"f(t) - f(t_init) | Residual of {var}{level_txt}",
-            cbar_label=f"Δ {var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+            title=f"f(t) - f(t_init) | 6-hour change of {var}{level_txt} ({fit_time:%H} → {t:%H} UTC)",
+            cbar_label=f"Δ {var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            title=f"ERA5 {var}{lvl}: 6-hour change (residual)",
+            meta={**meta, "Shown": f"forecast time minus initialisation ({fit_time:%Y-%m-%d %H} → {t:%H} UTC)"})
+        st.caption(f"Its **6-hour change** from the initialisation to the forecast time "
+                   f"({fit_time:%H} → {t:%H} UTC): red = increase, blue = decrease.")
     st.caption("The circle shows the region whose mesh nodes are used in the next steps.")
 
     ss["export_meta_region"] = {"selected_var": var, "selected_level_value": level}
@@ -259,6 +263,7 @@ def _render_step3(ctx):
 
     latent_p = full_latent_at_step(ctx, proc_step)
     base_sig = (ss["step3_signature"], style)
+    meta = {**_region_meta(), "Top channels (T)": n_top}
 
     col1, col2 = st.columns(2)
     with col1:
@@ -266,13 +271,17 @@ def _render_step3(ctx):
             ss["steps"], {f"Channel {ch}": np.abs(latent_region[:, :, ch]).max(axis=1) for ch in top_idx},
             style=style, colors=colors, xlabel="Processor Step", ylabel="Max Latent Activation (selected nodes)",
             title=f"Max value of top {n_top} latent channels across processor steps in selected region",
-            figsize=ctx["figsize_hist"], dpi=ctx["dpi"]))
+            figsize=ctx["figsize_hist"], dpi=ctx["dpi"]),
+            title=f"Top {n_top} channels: maximum in the region at every processor step",
+            meta={**meta, "Channels": ", ".join(map(str, top_idx))})
     with col2:
         show_figure("fig_hist_top", base_sig + (proc_step,), lambda: plot_histograms(
             {f"Channel {ch}": latent_p[:, ch] for ch in top_idx},
             style=style, colors=colors, xlabel="Latent value",
             title=f"Histogram of top {n_top} latent channels at processor step {proc_step} over globe",
-            figsize=ctx["figsize_hist"], dpi=ctx["dpi"]))
+            figsize=ctx["figsize_hist"], dpi=ctx["dpi"]),
+            title=f"Top {n_top} channels: histogram over the globe (P = {proc_step})",
+            meta={**meta, "Processor step (P)": proc_step, "Channels": ", ".join(map(str, top_idx))})
     st.caption(f"Line plot: maximum of each of the top {n_top} channels inside the region; "
                "the channels were selected at the final processor step.")
 
@@ -283,7 +292,9 @@ def _render_step3(ctx):
             show_figure(f"fig_latents_{i}", base_sig + (proc_step, int(ch)), lambda ch=ch: plot_map(
                 latent_p[:, ch], ctx["mesh_lat"], ctx["mesh_lon"], kind="channel", style=style,
                 title=f"Latent Channel {ch} Activations", circle=circle, region_nodes=indices,
-                cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+                cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+                title=f"Latent channel {ch} (P = {proc_step})",
+                meta={**meta, "Channel": f"{ch} (top channel no. {i + 1})", "Processor step (P)": proc_step})
 
 
 # ---------------------------------------------------------
@@ -318,21 +329,24 @@ def _step4(ctx):
         st.warning("Settings changed – press **Do cosine similarity analysis** again to update.")
 
     style, sig = ctx["style"], (ss["step4_signature"], ctx["style"])
+    meta = {**_region_meta(), "Processor step (P)": ss["step4_signature"][1],
+            "Reference vector": COSINE_REFERENCES[ss["step4_signature"][2]]}
     col1, col2 = st.columns(2)
     with col1:
         show_figure("fig_S_c_topN", sig, lambda: plot_map(
             ss["cosine_sims_topN"], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style,
             title=f"Cosine Similarity of top {n_top} channels", circle=ss["circle"], vlim=1.0,
             region_nodes=ss["selected_nodes"], cbar_label="cosine similarity",
-            figsize=ctx["figsize"], dpi=ctx["dpi"]))
+            figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            title=f"Cosine similarity of the top {n_top} channels",
+            meta={**meta, "Channels compared": ", ".join(map(str, ss["top_channels_idx"]))})
     with col2:
         show_figure("fig_S_c", sig, lambda: plot_map(
             ss["cosine_sims_all"], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style,
             title="Cosine Similarity of all channels", circle=ss["circle"], vlim=1.0,
             region_nodes=ss["selected_nodes"], cbar_label="cosine similarity",
-            figsize=ctx["figsize"], dpi=ctx["dpi"]))
-
-    _download_report(ctx, include_pca=False, key="step4")
+            figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            title="Cosine similarity of all channels", meta={**meta, "Channels compared": "all"})
 
 
 # ---------------------------------------------------------
@@ -374,7 +388,9 @@ def _step5(ctx):
     st.dataframe(ss["df_explained_variance"], width="stretch")
 
     style, sig = ctx["style"], (ss["step5_signature"], ctx["style"])
-    scores = ss["X_pca_all"]
+    scores, pca = ss["X_pca_all"], ss["pca_model"]
+    meta = {**_region_meta(), "PCA fitted on": f"the region, processor step {ss['step5_signature'][1]}",
+            "Number of PCs (C)": scores.shape[1]}
     st.markdown("### Global activations of principal components")
     cols = st.columns(3)
     for pc in range(scores.shape[1]):
@@ -382,56 +398,19 @@ def _step5(ctx):
             show_figure(f"fig_pca_{pc}", sig + (pc,), lambda pc=pc: plot_map(
                 scores[:, pc], ctx["mesh_lat"], ctx["mesh_lon"], kind="pca", style=style,
                 title=f"PC {pc}", circle=ss["circle"], region_nodes=ss["selected_nodes"],
-                cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]))
+                cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+                title=f"PC {pc} map (PCA)", meta={"Principal component": f"PC{pc}", **pc_summary(pca, pc), **meta})
 
-    st.markdown("### Top contributing latent channels per principal component")
-    st.caption("Value in parenthesis is value of principle axis in feature space")
-    st.dataframe(ss["df_pca_loadings"], width="stretch")
-
-    _download_report(ctx, include_pca=True, key="step5")
+    st.markdown("### Channels that make up each principal component")
+    st.dataframe(ss["df_pca_loadings"], width="stretch", hide_index=True)
+    st.caption(LOADINGS_CAPTION)
 
 
-# ---------------------------------------------------------
-# PDF report
-# ---------------------------------------------------------
-
-def _metadata_lines(ctx):
+def _region_meta():
+    """Settings of the confirmed region (for the PDF)."""
     ss = st.session_state
-    region = ss.get("export_meta_region", {})
-    return [
-        f"Selected model: {ctx['model_cfg']['key']}",
-        f"Model label: {ctx['model_cfg']['label']}",
-        "",
-        f"Selected flt time: {ss.get('selected_flt_time')}",
-        f"Use translator: {ss.get('use_translator')}",
-        f"Selected variable: {region.get('selected_var')}",
-        f"Selected level: {region.get('selected_level_value')}",
-        f"Overlay lat/lon: {ss.get('overlay_lat')}, {ss.get('overlay_lon')}",
-        f"Overlay radius (deg): {ss.get('overlay_radius')}",
-        f"N_top: {ss.get('N_top')}",
-        f"Selected processor step: {ss.get('selected_proc_step')}",
-        f"Selected mesh nodes: {len(ss.get('selected_nodes', []))}",
-        f"Cosine reference: {COSINE_REFERENCES.get(ss.get('cosine_reference'))}",
-        f"Number of PCs: {ss.get('n_pcs')}",
-        f"Plot style: {ctx['style']}",
-    ]
-
-
-def _download_report(ctx, include_pca, key):
-    ss = st.session_state
-    keys = list(EXPORT_ORDER)
-    tables = []
-    if include_pca:
-        keys += [f"fig_pca_{i}" for i in range(64)]
-        tables = [
-            ("Explained Variance Ratio for Each Principal Component", ss.get("df_explained_variance")),
-            ("Top Contributing Latent Channels per Principal Component", ss.get("df_pca_loadings")),
-        ]
-    if st.button("Create PDF report", key=f"make_pdf_{key}"):
-        ss[f"pdf_{key}"] = build_pdf(_metadata_lines(ctx), tables, keys)
-    if ss.get(f"pdf_{key}"):
-        st.download_button("Download PDF report", ss[f"pdf_{key}"], file_name="latent_space_report.pdf",
-                           mime="application/pdf", key=f"download_{key}_pdf")
+    return region_meta(float(ss["overlay_lat"]), float(ss["overlay_lon"]), float(ss["overlay_radius"]),
+                       len(ss.get("selected_nodes", [])))
 
 
 # =========================================================
@@ -440,37 +419,43 @@ def _download_report(ctx, include_pca, key):
 
 def _step2_series(ctx):
     ss = st.session_state
-    cfg, style, series = ctx["model_cfg"], ctx["style"], ctx["series"]
+    style, series = ctx["style"], ctx["series"]
     times = series["times"]
     section("Step 2: Select location", "step2")
 
     var, level, ldim = _variable_and_level(ss["era5_vars"])
     era = era5_series(ctx, var, level)
+    lvl = f" {level:g} hPa" if level is not None else ""
     lat0, lon0, radius, region = map_picker(
         ctx["mesh_lat"], ctx["mesh_lon"], key="overlay",
         field={"data": era["fit"][0], "lat": era["lat"], "lon": era["lon"]},
+        field_label=f"ERA5 {var}{lvl} at the initialisation of the first time ({init_time(times[0]):%Y-%m-%d %H} UTC)",
     )
     circle = geodesic_circle(lat0, lon0, radius)
     ss["circle"] = circle
 
-    explain("series_viewer")
     fixed = ss.get("series_fixed_scale", True)
     level_txt = f", {ldim}={level:g}" if level is not None else ""
     units = f" [{era['units']}]" if era["units"] else ""
     vl_fit = series_vlim(era["fit"], centred=False) if fixed else None
     vl_res = series_vlim(era["residual"], centred=True) if fixed else None
     sig = (series["id"], var, level, lat0, lon0, radius, style, fixed)
-    col1, col2 = st.columns(2)
-    with col1:
-        time_viewer("tv_era", times, lambda i: plot_map(
+    meta = {"Weather variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
+    st.markdown("### The weather over time")
+    viewer_hint()
+    time_viewer("tv_era", times, [
+        lambda i: plot_map(
             era["fit"][i], era["lat"], era["lon"], kind="field", style=style, circle=circle, vlim=vl_fit,
-            title=f"ERA5 {var}{level_txt} at initialisation ({times[i] - pd.Timedelta(hours=6):%Y-%m-%d %H UTC})",
-            cbar_label=f"{var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]), sig)
-    with col2:
-        time_viewer("tv_res", times, lambda i: plot_map(
+            title=f"ERA5 {var}{level_txt} at initialisation ({init_time(times[i]):%Y-%m-%d %H UTC})",
+            cbar_label=f"{var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+        lambda i: plot_map(
             era["residual"][i], era["lat"], era["lon"], kind="residual", style=style, circle=circle, vlim=vl_res,
-            title=f"6 h change of {var}{level_txt} (forecast time {times[i]:%Y-%m-%d %H UTC})",
-            cbar_label=f"Δ {var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]), sig)
+            title=f"6-hour change of {var}{level_txt} ({init_time(times[i]):%H} → {times[i]:%H} UTC)",
+            cbar_label=f"Δ {var}{units}", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+    ], sig, panel_titles=[f"ERA5 {var}{lvl} at initialisation (6 h before the forecast time)",
+                          f"6-hour change of {var}{lvl} (initialisation → forecast time)"],
+        export=[(f"ERA5 {var}{lvl} at initialisation, over time", {**meta, "Shown": "initialisation (6 h before each forecast time)"}),
+                (f"ERA5 {var}{lvl}: 6-hour change over time", {**meta, "Shown": "forecast time minus initialisation"})])
 
     ss["export_meta_region"] = {"selected_var": var, "selected_level_value": level}
     if len(region) == 0:
@@ -497,7 +482,7 @@ def _step3_series(ctx, region):
     ss = st.session_state
     style, series = ctx["style"], ctx["series"]
     times, latents = series["times"], series["latents"]
-    section("Step 3: Extract latent data and first analysis", "step3")
+    section("Step 3: Extract latent data and first analysis", "step3_series")
 
     ss.setdefault("series_rank", "first")
     rank = st.radio("Choose the top channels", list(SERIES_RANKING), format_func=SERIES_RANKING.get,
@@ -524,6 +509,8 @@ def _step3_series(ctx, region):
     st.caption(f"{len(ss['selected_nodes'])} mesh nodes in the region · processor step {series['step']} · "
                f"top channels: {', '.join(map(str, top))}")
 
+    meta = {**_region_meta(), "Processor step (P)": series["step"], "Top channels ranked": SERIES_RANKING[rank]}
+    st.markdown("### Top channels in the region over time")
     explain("series_region")
     ss.setdefault("series_region_stat", "max")
     stat = st.radio("Region statistic", list(REGION_STATS), format_func=REGION_STATS.get,
@@ -533,7 +520,9 @@ def _step3_series(ctx, region):
         style=style, colors=ctx["colors"], x_is_time=True, xlabel="Forecast time (UTC)",
         ylabel=f"Activation ({REGION_STATS[stat]})",
         title=f"Top {len(top)} channels in the region over time (processor step {series['step']})",
-        figsize=(11, 4.5), dpi=ctx["dpi"]))
+        figsize=(11, 4.5), dpi=ctx["dpi"]),
+        title=f"Top {len(top)} channels in the region over time ({REGION_STATS[stat]})",
+        meta={**meta, "Channels": ", ".join(map(str, top))})
 
     st.markdown("### Channel maps over time")
     if ss.get("series_map_channel") not in top:
@@ -541,11 +530,13 @@ def _step3_series(ctx, region):
     ch = st.selectbox("Channel shown on the map", top, key="series_map_channel")
     fixed = ss.get("series_fixed_scale", True)
     vl = series_vlim(latents[:, :, ch], centred=True) if fixed else None
+    viewer_hint()
     time_viewer("tv_channel", times, lambda i: plot_map(
         latents[i, :, ch], ctx["mesh_lat"], ctx["mesh_lon"], kind="channel", style=style,
-        title=f"Latent channel {ch} at {times[i]:%Y-%m-%d %H UTC}", circle=ss["circle"], vlim=vl,
+        title=f"Latent channel {ch} · forecast {times[i]:%Y-%m-%d %H} UTC", circle=ss["circle"], vlim=vl,
         region_nodes=ss["selected_nodes"], cbar_label="activation", figsize=ctx["figsize"], dpi=ctx["dpi"]),
-        (ss["step3_signature"], ch, style, fixed))
+        (ss["step3_signature"], ch, style, fixed),
+        export=[(f"Latent channel {ch} (P = {series['step']}) over time", {**meta, "Channel": ch})])
 
     st.divider()
     persistence_section(ctx, top, latent_region, key="pers")
@@ -558,16 +549,17 @@ def _step3_series(ctx, region):
 
 def _step4_series(ctx):
     ss = st.session_state
-    section("Step 4: Cosine similarity over time – feature tracking", "step4")
+    section("Step 4: Cosine similarity over time – feature tracking", "series_tracking")
     ss["step4_done"] = tracking_section(ctx, ss["selected_nodes"], float(ss["overlay_lat"]),
-                                        float(ss["overlay_lon"]), ss["circle"], key="track")
+                                        float(ss["overlay_lon"]), ss["circle"], key="track",
+                                        where_meta=_region_meta())
 
 
 def _step5_series(ctx):
     ss = st.session_state
-    section("Step 5: PCA over time (EOF analysis)", "step5")
+    section("Step 5: PCA over time (EOF analysis)", "series_eof")
     ss["step5_done"] = eof_section(ctx, fit_nodes=ss["selected_nodes"], circle=ss["circle"],
-                                   region=ss["selected_nodes"], key="eof")
+                                   region=ss["selected_nodes"], key="eof", where_meta=_region_meta())
 
 
 # ---------------------------------------------------------

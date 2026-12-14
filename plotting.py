@@ -4,8 +4,8 @@
 #   "paper"    - the style of the publication (GitLab paper_plots branch):
 #                no axis ticks, slim rotated colourbars, no titles on ERA5 maps
 #   "detailed" - titles, lat/lon ticks, labelled colourbars, region statistics
-# Figures are returned as matplotlib Figures; fig_to_png() turns them into PNG
-# bytes and closes them (the app displays and caches PNGs).
+# Figures are returned as matplotlib Figures; fig_to_png() / fig_to_bytes() turn
+# them into PNG (or WebP, for the date viewer) bytes and close them.
 
 import io
 
@@ -38,11 +38,20 @@ CENTRED = {"residual", "channel", "cosine", "pca", "correlation"}
 
 REFERENCE_NODE_COUNT = 10242  # GraphCast small mesh; marker size s=10 as in the paper
 
+# Line/histogram colours (figures always have a white background, whatever the app theme)
+PLOT_COLORS = ["#5E7F65", "#8C6F5A", "#A3B18A", "#D9A05B", "#4F6F8F", "#7FA37F", "#B26D52",
+               "#35523A", "#CBB89D", "#6E5A8C"]
+
 
 def fig_to_png(fig, dpi=None):
     """Render a figure to PNG bytes and close it."""
+    return fig_to_bytes(fig, "png", dpi)
+
+
+def fig_to_bytes(fig, fmt="png", dpi=None, **pil_kwargs):
+    """Render a figure to image bytes (png, webp, jpeg, ...) and close it."""
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi or fig.dpi, bbox_inches="tight")
+    fig.savefig(buf, format=fmt, dpi=dpi or fig.dpi, bbox_inches="tight", pil_kwargs=pil_kwargs or None)
     plt.close(fig)
     return buf.getvalue()
 
@@ -312,34 +321,6 @@ def plot_histograms(series, *, style="detailed", title="", xlabel="", ylabel="De
     else:
         ax.set_title(title)
         ax.legend(fontsize=9)
-    fig.tight_layout()
-    return fig
-
-
-# =========================================================
-# Text page (PDF export)
-# =========================================================
-
-def text_page(lines, title=None):
-    fig, ax = plt.subplots(figsize=(8.27, 11.69))  # A4 portrait
-    ax.axis("off")
-    text = "\n".join(([title, ""] if title else []) + list(lines))
-    ax.text(0.03, 0.97, text, va="top", ha="left", fontsize=11, family="monospace")
-    return fig
-
-
-def dataframe_page(df, title="", max_rows=30, fontsize=8):
-    """Render a DataFrame as a figure (for the PDF export)."""
-    df_show = df.head(max_rows)
-    nrows, ncols = df_show.shape
-    fig, ax = plt.subplots(figsize=(min(11.5, max(8.0, 1.4 * ncols)), min(11.0, 1.2 + 0.35 * (nrows + 1))))
-    ax.axis("off")
-    if title:
-        ax.set_title(title, fontsize=11, pad=12)
-    table = ax.table(cellText=df_show.values, colLabels=df_show.columns, loc="center", cellLoc="center")
-    table.auto_set_font_size(False)
-    table.set_fontsize(fontsize)
-    table.scale(1, 1.2)
     fig.tight_layout()
     return fig
 
