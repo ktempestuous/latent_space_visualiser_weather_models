@@ -250,7 +250,8 @@ Important notes:
 ### Step 4 — Cosine Similarity
 
 * Compares selected region with global latent structure
-* Time series: feature tracking – follows the region's latent fingerprint through time
+* Time series: similarity to the region's first-time latent fingerprint at every time (all channels or the
+  top channels), with optional feature tracking that follows the fingerprint through time
 
 ### Step 5 — PCA
 

@@ -608,10 +608,10 @@ def _step3_series(ctx, region):
 
 def _step4_series(ctx):
     ss = st.session_state
-    section("Step 4: Cosine similarity over time – feature tracking", "series_tracking")
+    section("Step 4: Cosine similarity over time", "series_tracking")
     ss["step4_done"] = tracking_section(ctx, ss["selected_nodes"], float(ss["overlay_lat"]),
                                         float(ss["overlay_lon"]), _analysis_circle(), key="track",
-                                        where_meta=_region_meta())
+                                        where_meta=_region_meta(), top_channels=ss["top_channels_idx"])
 
 
 def _step5_series(ctx):
@@ -696,9 +696,10 @@ def _paper_sources(ctx):
         if series and ss.get("track"):
             tr = ss["track"]
             t_lat, t_lon = lat[tr["nodes"]], lon[tr["nodes"]]
-            src["Feature tracking"] = {"title": "Cosine similarity", "panel": lambda i: dict(
+            show_track = ss.get("track_show", True)
+            src["Cosine similarity over time"] = {"title": "Cosine similarity", "panel": lambda i: dict(
                 values=tr["maps"][i], lat=lat, lon=lon, kind="cosine", vlim=1.0, circle=circle,
-                track=(t_lat[: i + 1], t_lon[: i + 1]))}
+                track=(t_lat[: i + 1], t_lon[: i + 1]) if show_track else None)}
         elif not series and "cosine_sims_all" in ss:
             for name, k in (("all channels", "cosine_sims_all"), ("top channels", "cosine_sims_topN")):
                 src[f"Cosine similarity ({name})"] = {"title": "Cosine similarity", "panel": lambda i, k=k: dict(

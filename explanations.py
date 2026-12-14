@@ -155,26 +155,44 @@ SECTIONS = {
         "how": "Each line is one channel. Peaks show times when the feature is strongest in the region.",
     },
     "series_tracking": {
-        "what": "Takes the latent 'fingerprint' of your region at the first time and follows it through the "
-                "later times, to see where the model moves that feature (for example a trough travelling east).",
+        "what": "How similar is the latent state everywhere on the globe to the latent state of your region at the "
+                "first time – and how does that change over the following times? The model's description of your "
+                "region at the first time acts as a *fingerprint*, and the app looks for that fingerprint again at "
+                "every later time. Optionally it also follows the most similar spot from time to time "
+                "(**feature tracking**), to show where the model moves the feature – for example a trough "
+                "travelling east.",
         "how": """
-**How the feature is tracked**
-1. **Fingerprint:** the latent vector (all 512 channels) of your region at the *first* time – of the first node
-   in the region, the node nearest to the centre, or the mean over the region (*Reference vector*).
-2. **Similarity maps:** at every time, the fingerprint is compared with the latent vector of every mesh node
-   using cosine similarity, as in Step 4. These are the maps in the date viewer: green = similar (near +1),
-   purple = opposite (near −1), white = unrelated (near 0).
-3. **Track:** it starts where the fingerprint was taken (★). At each next time, the app looks only within the
-   *search radius* around the previous position and moves to the most similar node there. Joining these
-   positions gives the black line on the map.
+**What is computed**
+1. **Fingerprint** – at the first time, the latent vector of your region: the list of channel values at one mesh
+   node (the first node in the region, or the node nearest to the centre) or the average over the region
+   (*Reference vector*). It contains all 512 channels, or only the region's top channels (*Channels compared*).
+2. **Similarity maps** – at every time, the fingerprint is compared with the latent vector of every mesh node using
+   the *cosine similarity*: it is +1 when the two vectors have the same pattern of channel values (whatever their
+   strength), 0 when they are unrelated and −1 when the pattern is reversed. These are the maps in the date viewer:
+   green = similar, purple = opposite, white = unrelated.
+3. **Feature tracking** (optional) – the track starts where the fingerprint was taken (★). From one time to the
+   next, the app looks for the most similar mesh node, but only within the *search radius* around the previous
+   position, and moves there. Joining these positions gives the black line. The search radius keeps the track
+   from jumping to a similar but unrelated feature somewhere else on the globe.
 
 **How to read it**
-- The black line shows where the feature has moved. A smooth track means the model keeps representing the same
-  feature while it moves.
-- The line plot and the table give the similarity at the tracked position for every time: close to 1 = the
-  feature is still clearly there; falling values = it weakens, changes shape, or the model encodes it differently.
-- If the track jumps around, the search radius may be too large (it jumps to another, similar feature); if it
-  lags behind, the radius may be too small for the time between frames (e.g. 12 hours or more).
+- **Maps:** a green patch that moves from frame to frame shows the model carrying the feature along. A green patch
+  that stays in the same place suggests the fingerprint mainly describes something fixed, such as land or mountains.
+  Green patches elsewhere on the globe are places the model describes in a similar way.
+- **Track:** where the feature went. A smooth path (e.g. eastwards with the westerlies) means the model keeps
+  representing the same feature while it moves.
+- **Line plot and table:** the similarity at the tracked position at every time. It starts at or close to 1 (the
+  fingerprint compared with itself). If it stays high (above about 0.8), the feature stays clearly recognisable;
+  if it falls, the feature weakens, changes shape, or the model describes it differently.
+
+**Choosing the settings**
+- *Reference vector:* one node gives a sharp, local fingerprint; the region mean gives a smoother one that
+  describes the region as a whole.
+- *Channels compared:* all channels compare the complete latent state; the region's top channels compare only the
+  channels that are most active there, which is often more specific to the feature.
+- *Search radius:* roughly how far the feature can travel between two times. Weather systems in the mid-latitudes
+  typically move about 5–10° in 12 hours. If the track jumps around, make the radius smaller; if it falls behind
+  the green patch, make it larger.
 """,
     },
     "series_eof": {
@@ -216,14 +234,14 @@ together; $r = -1$: one rises when the other falls; $r = 0$: no linear relation.
 """,
     },
     "export_pdf": {
-        "what": "Pick the plots you want to keep, press **Create PDF**, then **Download PDF**. Each plot gets its "
+        "what": "Pick the plots you want to keep and press **Download PDF**. Each plot gets its "
                 "own page as vector graphics (sharp at any zoom), together with the settings used to make it "
                 "(model, times, region, channel, ...). For figures in the publication style, use "
                 "**Paper figure** above instead.",
         "how": """
 - Every plot currently on the page is listed, in the order shown. Click a name to include it, click it again to remove it.
 - A date viewer (time series) gives one page per time.
-- Creating the PDF draws the plots again, which takes a moment for many pages.
+- The plots are drawn again for the PDF, which takes a moment for many pages (a progress bar shows how far it is).
 - Everything is vector graphics (mesh maps, lines, coastlines, colour bars, text) except gridded ERA5 fields:
   they are stored as an image at their native resolution – one pixel per 0.25° grid cell, without smoothing –
   so the data are shown exactly. Drawing each of the ~1 million grid cells as a vector shape would make every
@@ -298,6 +316,11 @@ TOOLTIPS = {
     "field_time": "Initialisation: the weather the model starts from (6 h before the forecast time). Forecast time: "
                   "the weather the model has to predict. 6-hour change: the difference between the two.",
     "n_pcs": "Number of principal components (C) to compute.",
+    "cosine_channels": "Which channels make up the fingerprint and are compared: all channels (the complete latent "
+                       "state) or only the channels that are most active in your region.",
+    "track_feature": "Follow the most similar spot from time to time and draw its path. Switch off to see only "
+                     "the similarity maps.",
+    "search_radius": "How far the tracked feature may move between two times (1° ≈ 111 km).",
     "cosine_ref": "Which latent vector of your region is compared with the rest of the globe.",
     "plot_style": "Detailed: titles, axes and labels. Paper: the clean style of the publication.",
     "mode": "Guided region analysis finds channels corresponding to a specific region; Channel explorer shows any channel.",

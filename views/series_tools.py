@@ -221,8 +221,8 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_
                     for i in range(scores.shape[2])},
             style=style, colors=ctx["colors"] + ["#35523A", "#CBB89D", "#4F6F57"], x_is_time=True,
             xlabel="Forecast time (UTC)", ylabel="mean PC score " + ("in region" if line_nodes is not None else "(globe)"),
-            title="Strength of each pattern over time", figsize=(9, 3.6), dpi=ctx["dpi"]),
-            title="PCA over time: strength of each pattern over time", meta=base_meta)
+            title="Strength of each pattern over time", figsize=(7.5, 3), dpi=ctx["dpi"]),
+            title="PCA over time: strength of each pattern over time", meta=base_meta, width="content")
 
     pcs = list(range(scores.shape[2]))
     if ss.get(f"{key}_map_pc") not in pcs:
@@ -253,53 +253,80 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_
 # Feature tracking (cosine similarity over time)
 # =========================================================
 
-def tracking_section(ctx, region, center_lat, center_lon, circle, key="track", where_meta=None):
-    """Feature tracking over time. The caller shows the section explanation."""
+def tracking_section(ctx, region, center_lat, center_lon, circle, key="track", where_meta=None, top_channels=None):
+    """
+    Cosine similarity over time with optional feature tracking. The caller shows the section explanation.
+    top_channels: the region's top channels, offered as an alternative to comparing all channels.
+    """
     ss = st.session_state
     style, series = ctx["style"], ctx["series"]
     times, latents = series["times"], series["latents"]
-    c1, c2 = st.columns([2, 1])
+    top = [int(c) for c in top_channels] if top_channels is not None else []
+    channel_options = {"all": f"All {latents.shape[-1]} channels"}
+    if top:
+        channel_options["top"] = f"Only the region's top {len(top)} channels"
+
+    c1, c2, c3 = st.columns([2, 1.6, 1.6])
     ss.setdefault("cosine_reference", "first")
     ref_mode = c1.radio("Reference vector (at the first time)", list(COSINE_REFERENCES),
                         format_func=COSINE_REFERENCES.get, key="cosine_reference", help=tip("cosine_ref"))
+    if ss.get(f"{key}_channels") not in channel_options:
+        ss[f"{key}_channels"] = "all"
+    which = c2.radio("Channels compared", list(channel_options), format_func=channel_options.get,
+                     key=f"{key}_channels", help=tip("cosine_channels"))
+    ss.setdefault(f"{key}_show", True)
+    show_track = c3.toggle("Track the feature", key=f"{key}_show", help=tip("track_feature"))
     ss.setdefault(f"{key}_radius", 10.0)
-    search = c2.slider("Search radius per frame (degrees)", 1.0, 30.0, step=1.0, key=f"{key}_radius",
-                       help="How far the feature may move between two frames.")
-    signature = (series["id"], tuple(region), ref_mode, float(search))
+    search = c3.slider("Search radius per time step (degrees)", 1.0, 30.0, step=1.0, key=f"{key}_radius",
+                       disabled=not show_track, help=tip("search_radius"))
+    channels = top if which == "top" else None
+    signature = (series["id"], tuple(region), ref_mode, float(search), which, tuple(channels or ()))
 
-    if st.button("Track feature", key=f"{key}_button", type="primary"):
+    if st.button("Compute similarity over time", key=f"{key}_button", type="primary"):
         center = nearest_node(ctx["mesh_lat"], ctx["mesh_lon"], center_lat, center_lon)
         ref = reference_vector(latents[0], region, ref_mode, center)
+        data = latents if channels is None else latents[:, :, channels]
+        if channels is not None:
+            ref = ref[channels]
         # start where the reference comes from (the region's first node, or its centre)
         start = int(region[0]) if ref_mode == "first" else center
-        with st.spinner("Tracking..."):
-            result = track_feature(latents, ctx["mesh_lat"], ctx["mesh_lon"], start, ref, search)
+        with st.spinner("Computing the similarity at every time..."):
+            result = track_feature(data, ctx["mesh_lat"], ctx["mesh_lon"], start, ref, search)
         ss[key] = {"signature": signature, **result}
     result = ss.get(key)
     if not result or result["signature"][0] != series["id"]:
         return False
     if result["signature"] != signature:
-        st.warning("Settings changed – press **Track feature** again to update.")
+        st.warning("Settings changed – press **Compute similarity over time** again to update.")
 
+    used = result["signature"]
     nodes = result["nodes"]
     t_lats, t_lons = ctx["mesh_lat"][nodes], ctx["mesh_lon"][nodes]
-    meta = {"Reference vector": f"{COSINE_REFERENCES[ref_mode]}, at the first time",
-            "Search radius per time": f"{search:g}°", **(where_meta or {})}
+    meta = {"Reference vector": f"{COSINE_REFERENCES[used[2]]}, at the first time",
+            "Channels compared": "all" if used[4] == "all" else ", ".join(map(str, used[5])),
+            **({"Feature tracking": f"on, search radius {used[3]:g}° per time step"} if show_track else {}),
+            **(where_meta or {})}
     viewer_hint()
-    time_viewer(f"tv_{key}", times, lambda i: plot_map(
-        result["maps"][i], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style, vlim=1.0,
-        title=f"Similarity to the region's first-time fingerprint · forecast {times[i]:%Y-%m-%d %H} UTC",
-        circle=circle, track=(t_lats[: i + 1], t_lons[: i + 1]), cbar_label="cosine similarity",
-        figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], style, circle is not None),
-        export=[("Feature tracking: cosine similarity over time", meta)])
-    col_line, col_tab = st.columns([2, 1])
-    with col_line:
-        show_figure(f"fig_track_{key}_sim", (result["signature"], style), lambda: plot_lines(
-            times, {"best match": result["similarity"]}, style=style, colors=ctx["colors"], x_is_time=True,
-            xlabel="Forecast time (UTC)", ylabel="cosine similarity", title="Similarity of the tracked feature",
-            figsize=(8, 3.5), dpi=ctx["dpi"]),
+    col_map, col_side = st.columns([3, 2])
+    with col_map:
+        time_viewer(f"tv_{key}", times, lambda i: plot_map(
+            result["maps"][i], ctx["mesh_lat"], ctx["mesh_lon"], kind="cosine", style=style, vlim=1.0,
+            title=f"Similarity to the region's first-time fingerprint · forecast {times[i]:%Y-%m-%d %H} UTC",
+            circle=circle, track=(t_lats[: i + 1], t_lons[: i + 1]) if show_track else None,
+            cbar_label="cosine similarity", figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            (used, style, circle is not None, show_track),
+            caption="★ and black line: the tracked feature" if show_track else None,
+            export=[("Cosine similarity over time" + (" with the feature track" if show_track else ""), meta)])
+    with col_side:
+        if not show_track:
+            st.info("Switch on **Track the feature** to follow the most similar spot from time to time.")
+            return True
+        st.markdown("**Similarity of the tracked feature**")
+        show_figure(f"fig_track_{key}_sim", (used, style), lambda: plot_lines(
+            times, {"tracked feature": result["similarity"]}, style=style, colors=ctx["colors"], x_is_time=True,
+            xlabel="Forecast time (UTC)", ylabel="cosine similarity", figsize=(6, 3), dpi=ctx["dpi"]),
             title="Feature tracking: similarity of the tracked feature over time", meta=meta)
-    col_tab.dataframe(pd.DataFrame({"Time (UTC)": [f"{t:%Y-%m-%d %H}" for t in times], "Lat": np.round(t_lats, 1),
-                                    "Lon": np.round(t_lons, 1), "Similarity": np.round(result["similarity"], 2)}),
-                      hide_index=True, height=300)
+        st.dataframe(pd.DataFrame({"Time (UTC)": [f"{t:%Y-%m-%d %H}" for t in times], "Lat": np.round(t_lats, 1),
+                                   "Lon": np.round(t_lons, 1), "Similarity": np.round(result["similarity"], 2)}),
+                     hide_index=True, height=250)
     return True

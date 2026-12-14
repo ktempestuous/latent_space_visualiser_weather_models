@@ -188,8 +188,27 @@ def _set_export_choice(value):
     st.session_state["export_choice"] = value
 
 
+# Starts a browser download of a file the script has just created (once per file), so creating and
+# downloading the PDF is a single click. (st.download_button cannot do this: its deferred generator runs
+# outside the script, where the plots' drawing functions cannot read the session.)
+_auto_download = st.components.v2.component("latent_auto_download", js=r"""
+const DONE = (window.__latentDownloads = window.__latentDownloads || {});
+export default function (component) {
+  const { data } = component;
+  if (!data || !data.id || DONE[data.id]) return;
+  DONE[data.id] = true;
+  const bytes = Uint8Array.from(atob(data.b64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: data.mime }));
+  const link = document.createElement("a");
+  link.href = url; link.download = data.name; link.style.display = "none";
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+""")
+
+
 def export_section(common_meta, file_stem="latent_space_plots"):
-    """Bottom of the page: pick plots and save them as a PDF (vector graphics) with their settings."""
+    """Bottom of the page: pick plots and download them as one PDF (vector graphics) with their settings."""
     ss = st.session_state
     section("Save plots as PDF", "export_pdf")
     available = export_pdf.items()
@@ -212,23 +231,28 @@ def export_section(common_meta, file_stem="latent_space_plots"):
     chosen_items = [available[k] for k in chosen]
     pages = sum(len(item["pages"]) for item in chosen_items)
     signature = repr(([(k, available[k]["signature"]) for k in chosen], common_meta))
+    file_name = f"{file_stem}.pdf"
 
-    c_make, c_get = st.columns([1, 2])
-    if c_make.button(f"Create PDF ({pages} plot page{'s' if pages != 1 else ''})" if chosen else "Create PDF",
-                     key="export_create", type="primary", disabled=not chosen, icon=":material/picture_as_pdf:",
-                     help="Draws the chosen plots again as vector graphics (sharp at any zoom)."):
-        bar = st.progress(0.0, text="Drawing the plots as vector graphics...")
-        pdf = export_pdf.build_pdf(chosen_items, common_meta, progress=lambda done, total: bar.progress(
-            done / total, text=f"Drawing the plots as vector graphics... {done}/{total}"))
-        bar.empty()
-        ss["_export_pdf"] = (signature, pdf)
-    ready = ss.get("_export_pdf")
-    if ready and ready[0] == signature:
-        c_get.download_button(f"Download PDF ({len(ready[1]) / 1e6:.1f} MB)", ready[1], file_name=f"{file_stem}.pdf",
-                              mime="application/pdf", key="export_download", icon=":material/download:",
-                              on_click="ignore")
-    elif ready and chosen:
-        c_get.caption("The plots or the selection changed – press **Create PDF** again.")
+    if st.button(f"Download PDF ({pages} plot page{'s' if pages != 1 else ''})" if chosen else "Download PDF",
+                 key="export_create", type="primary", disabled=not chosen, icon=":material/picture_as_pdf:",
+                 help="Draws the chosen plots as vector graphics (sharp at any zoom) and downloads the PDF."):
+        ready = ss.get("_export_pdf")
+        if not ready or ready[0] != signature:  # same plots as last time: download the same file again
+            bar = st.progress(0.0, text="Drawing the plots as vector graphics...")
+            pdf = export_pdf.build_pdf(chosen_items, common_meta, progress=lambda done, total: bar.progress(
+                done / total, text=f"Drawing the plots as vector graphics... {done}/{total}"))
+            bar.empty()
+            ss["_export_pdf"] = ready = (signature, pdf)
+        ss["_export_pdf_downloads"] = ss.get("_export_pdf_downloads", 0) + 1
+        try:
+            _auto_download(key="export_auto_download", data={
+                "id": f"{hash(signature)}-{ss['_export_pdf_downloads']}", "name": file_name,
+                "mime": "application/pdf", "b64": base64.b64encode(ready[1]).decode()})
+        except TypeError:
+            pass  # Streamlit's AppTest cannot run custom components
+        st.download_button(f"PDF created ({len(ready[1]) / 1e6:.1f} MB) – click here if the download did not start",
+                           ready[1], file_name=file_name, mime="application/pdf", key="export_download",
+                           type="tertiary", on_click="ignore")
 
 
 # =========================================================
