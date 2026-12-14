@@ -35,6 +35,16 @@ def test_pca_limits():
     assert scores.shape == (5, 3) and len(explained) == 3
 
 
+def test_pca_is_reproducible():
+    # 300 nodes x 512 channels with 8 PCs: scikit-learn picks its randomised solver here
+    X = np.random.default_rng(0).normal(size=(300, 512)).astype(np.float32)
+    first, scores_1, _ = an.fit_pca(X, 8)
+    second, scores_2, _ = an.fit_pca(X, 8)
+    assert first._fit_svd_solver == "randomized"
+    np.testing.assert_array_equal(first.components_, second.components_)
+    np.testing.assert_array_equal(scores_1, scores_2)
+
+
 def test_time_series_analyses():
     rng = np.random.default_rng(0)
     a = rng.normal(size=(30, 4))

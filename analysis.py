@@ -117,7 +117,9 @@ def fit_pca(X_fit, n_pcs, X_transform=None):
             f"selected, so at most {max_pcs} components are possible. Reduce the number of PCs "
             "or select a larger region."
         )
-    pca = PCA(n_components=n_pcs)
+    # For small fitting sets with many channels scikit-learn picks its randomised solver;
+    # a fixed seed makes the result identical on every run.
+    pca = PCA(n_components=n_pcs, random_state=0)
     pca.fit(X_fit)
     scores = pca.transform(X_fit if X_transform is None else X_transform)
     explained = pd.DataFrame({
