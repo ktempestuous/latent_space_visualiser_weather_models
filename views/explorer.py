@@ -1,7 +1,7 @@
 # views/explorer.py
 #
 # Channel explorer: pick a latent channel and processor step, see it on the
-# globe next to an optional weather field, click points to inspect them, and run
+# globe next to an optional meteorological field, click points to inspect them, and run
 # PCA on the whole globe or on a clicked region (single time or time series).
 
 import numpy as np
@@ -22,6 +22,7 @@ from explanations import LOADINGS_CAPTION
 from plotting import plot_histograms, plot_lines, plot_map
 from time_player import time_viewer
 from ui_components import (
+    DEFAULT_POINT,
     fmt_latlon,
     init_time,
     loaded_banner,
@@ -35,7 +36,7 @@ from ui_components import (
 )
 from views.embedding_view import embedding_section
 from views.paper_figure import paper_figure_section, pc_title
-from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, var_label
+from views.series_tools import correlation_section, eof_section, era5_series, var_label
 
 N_POINT_CHANNELS = 10
 FIELD_TIMES = {"init": "at initialisation", "forecast": "at forecast time", "change": "6-hour change"}
@@ -99,14 +100,14 @@ def _point_table(df, channel):
 
 
 # ---------------------------------------------------------
-# Weather field (sidebar settings, shown on the clickable map and next to the channel)
+# Meteorological field (sidebar settings, shown on the clickable map and next to the channel)
 # ---------------------------------------------------------
 
 def _field_settings():
-    """Sidebar: optional weather field. Returns (var, level, when) or None."""
+    """Sidebar: optional meteorological field. Returns (var, level, when) or None."""
     ss = st.session_state
-    st.sidebar.markdown("## Weather field")
-    if not st.sidebar.toggle("Show a weather field", key="exp_bg_on", help=tip("show_field")):
+    st.sidebar.markdown("## Meteorological field")
+    if not st.sidebar.toggle("Show a meteorological field", key="exp_bg_on", help=tip("show_field")):
         return None
     era5_vars = ss["era5_vars"]
     if ss.get("exp_bg_var") not in era5_vars:
@@ -143,7 +144,7 @@ def _field_at(pair_or_series, when, i=None):
 
 
 def _field_meta(var, level, when):
-    return {"Weather field": f"ERA5 {var_label(var, level)}", "Field shown": FIELD_TIME_LABELS[when]}
+    return {"Meteorological field": f"ERA5 {var_label(var, level)}", "Field shown": FIELD_TIME_LABELS[when]}
 
 
 # =========================================================
@@ -168,7 +169,7 @@ def render(ctx):
     with st.spinner("Loading latent data..."):
         latent_p = load_latent_step(cfg, t, step, translator, ctx["batch_num"])
 
-    # --- clickable map (point, optional region, optional weather field) ---
+    # --- clickable map (point, optional region, optional meteorological field) ---
     use_region = st.toggle("Use a region around the clicked point (for PCA and region statistics)",
                            key="exp_use_region")
     field_cfg = _field_settings()
@@ -181,7 +182,7 @@ def render(ctx):
     lat0, lon0, radius, region = map_picker(
         ctx["mesh_lat"], ctx["mesh_lon"], key="exp_point", field=field, field_label=field_label,
         field_kind="residual" if field_cfg and field_cfg[2] == "change" else "field",
-        show_radius=use_region, default=(40.0, -100.0, 10.0), height=360)
+        show_radius=use_region, default=(*DEFAULT_POINT, 10.0), height=430)
     node = nearest_node(ctx["mesh_lat"], ctx["mesh_lon"], lat0, lon0)
     circle = geodesic_circle(lat0, lon0, radius) if use_region else None
     point = ([float(ctx["mesh_lat"][node])], [float(ctx["mesh_lon"][node])])
@@ -190,7 +191,7 @@ def render(ctx):
         point_meta.update(region_meta(lat0, lon0, radius, len(region)))
     channel_meta = {"Channel": channel, "Processor step (P)": step, **point_meta}
 
-    # --- channel map (and weather field) ---
+    # --- channel map (and meteorological field) ---
     def channel_map():
         sig = (cfg["key"], str(t), translator, channel, step, lat0, lon0, radius if use_region else None, style)
         show_figure("exp_channel_map", sig, lambda: plot_map(
@@ -215,7 +216,7 @@ def render(ctx):
                 figsize=ctx["figsize"], dpi=ctx["dpi"]),
                 title=f"ERA5 {var_label(var, level)} {FIELD_TIMES[when]}",
                 meta={**_field_meta(var, level, when), **point_meta})
-            st.caption(f"Weather field: ERA5 {var_label(var, level)}, {_field_when_text(when, t)}.")
+            st.caption(f"Meteorological field: ERA5 {var_label(var, level)}, {_field_when_text(when, t)}.")
         col_point_plot, col_point_table = st.columns([3, 2])
     else:
         col_map, col_point = st.columns([3, 2])
@@ -338,7 +339,7 @@ def _render_series(ctx):
     lat0, lon0, radius, region = map_picker(
         ctx["mesh_lat"], ctx["mesh_lon"], key="exp_point", field=field, field_label=field_label,
         field_kind="residual" if field_cfg and field_cfg[2] == "change" else "field",
-        show_radius=use_region, default=(40.0, -100.0, 10.0), height=360)
+        show_radius=use_region, default=(*DEFAULT_POINT, 10.0), height=430)
     node = nearest_node(ctx["mesh_lat"], ctx["mesh_lon"], lat0, lon0)
     circle = geodesic_circle(lat0, lon0, radius) if use_region else None
     point = ([float(ctx["mesh_lat"][node])], [float(ctx["mesh_lon"][node])])
@@ -346,7 +347,7 @@ def _render_series(ctx):
     if use_region:
         point_meta.update(region_meta(lat0, lon0, radius, len(region)))
 
-    # --- channel (and weather field) over time, in one date viewer ---
+    # --- channel (and meteorological field) over time, in one date viewer ---
     st.markdown("### Over time")
     viewer_hint()
     fixed = ss.get("series_fixed_scale", True)
@@ -359,20 +360,23 @@ def _render_series(ctx):
     titles = [f"Latent channel {channel} (P = {step})"]
     export = [(f"Latent channel {channel} (P = {step}) over time", {"Channel": channel, **point_meta})]
     signature = [series["id"], channel, style, fixed, lat0, lon0, radius if use_region else None]
+    field_panel = None  # (panel, title): the meteorological field over time, also shown next to the PCA maps
     if field_cfg:
         var, level, when = field_cfg
         kind = "residual" if when == "change" else "field"
         stack = era["residual"] if when == "change" else era["fit"] if when == "init" else era["flt"]
         vl_f = series_vlim(stack, centred=(kind == "residual")) if fixed else None
         units = f" [{era['units']}]" if era["units"] else ""
-        frames.append(lambda i: plot_map(
+        field_panel = ((lambda i: plot_map(
             _field_at(era, when, i), era["lat"], era["lon"], kind=kind, style=style, circle=circle, track=point,
             vlim=vl_f, title=f"ERA5 {var_label(var, level)} {_field_when_text(when, times[i])}",
-            cbar_label=var + units, figsize=ctx["figsize"], dpi=ctx["dpi"]))
-        titles.append(f"ERA5 {var_label(var, level)} {FIELD_TIMES[when]}")
+            cbar_label=var + units, figsize=ctx["figsize"], dpi=ctx["dpi"]),
+            ("exp_field", series["id"], var, level, when, style, fixed, lat0, lon0, radius if use_region else None)),
+            f"ERA5 {var_label(var, level)} {FIELD_TIMES[when]}")
+        frames.append(field_panel[0])
+        titles.append(field_panel[1])
         export.append((f"ERA5 {var_label(var, level)} {FIELD_TIMES[when]} over time",
                        {**_field_meta(var, level, when), **point_meta}))
-        signature += [var, level, when]
         time_viewer("tv_exp_channel", times, frames, tuple(signature), panel_titles=titles, export=export,
                     caption="★ marks the clicked point (nearest mesh node).")
         col_point_plot, col_point_table = st.columns([3, 2])
@@ -403,12 +407,11 @@ def _render_series(ctx):
     where = region if use_region and len(region) else np.array([node])
     correlation_section(ctx, [channel], region=where, circle=circle, key="exp_corr")
     st.divider()
-    persistence_section(ctx, [channel], None, key="exp_pers")
-    st.divider()
     section("PCA over time (EOF analysis)", "series_eof")
     ss["exp_pca_done"] = eof_section(ctx, fit_nodes=region if use_region and len(region) else None,
                                      circle=circle, region=region if use_region else None, key="exp_eof",
-                                     where_meta=region_meta(lat0, lon0, radius, len(region)) if use_region else {})
+                                     where_meta=region_meta(lat0, lon0, radius, len(region)) if use_region else {},
+                                     extra_panels=[field_panel] if field_panel else None)
     st.divider()
     eof = ss.get("exp_eof")
     has_eof = bool(eof) and eof["signature"][0] == series["id"]

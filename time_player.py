@@ -16,7 +16,7 @@ import export_pdf
 
 FRAME_FORMAT = "webp"     # ~5x smaller than PNG at the same visual quality
 FRAME_QUALITY = 85
-FRAME_SETS_KEPT = 4       # frame sets kept per viewer, so switching back (e.g. to a channel) is instant
+FRAME_SETS_KEPT = 12      # map sets kept, so switching back (e.g. to a channel) is instant
 
 _CSS = """
 .ltp { font-family: var(--st-font, sans-serif); color: var(--st-text-color, inherit); outline: none; }
@@ -160,30 +160,36 @@ def _encode(fig, bbox):
     return "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def _render_frames(key, signature, n_times, frame_fns):
-    """Data URIs [panel][time], drawn once per signature (with a progress bar) and cached."""
-    cache = st.session_state.setdefault("_frames", {}).setdefault(key, {})
-    signature = repr(signature)
-    if signature in cache:
-        cache[signature] = cache.pop(signature)  # most recently used last
-        return cache[signature]
-    total = n_times * len(frame_fns)
+def _render_frames(key, signature, n_times, panels):
+    """
+    Data URIs [panel][time], drawn once (with a progress bar) and cached.
+    panels: list of (draw, shared): draw(i) -> Figure. A panel with a `shared` signature is cached
+    under it, so the same maps in another viewer (e.g. a meteorological field) are not drawn again.
+    """
+    cache = st.session_state.setdefault("_frames", {})
+    cache_keys = [repr(("shared", shared)) if shared is not None else repr((key, signature, k))
+                  for k, (_, shared) in enumerate(panels)]
+    missing = [k for k, ck in enumerate(cache_keys) if ck not in cache]
+    total = n_times * len(missing)
     bar = st.progress(0.0, text="Drawing the maps for all times...") if total > 1 else None
-    uris, done = [], 0
-    for fn in frame_fns:
-        row, bbox = [], None
+    done = 0
+    for k in missing:
+        draw, row, bbox = panels[k][0], [], None
         for i in range(n_times):
-            fig = fn(i)
+            fig = draw(i)
             if bbox is None:  # same layout for every frame: measure it once, draw each frame once
                 bbox = fig.get_tightbbox(fig.canvas.get_renderer()).padded(0.2)
             row.append(_encode(fig, bbox))
             done += 1
             if bar:
                 bar.progress(done / total, text=f"Drawing the maps for all times... {done}/{total}")
-        uris.append(row)
+        cache[cache_keys[k]] = row
     if bar:
         bar.empty()
-    cache[signature] = uris
+    uris = []
+    for ck in cache_keys:
+        cache[ck] = cache.pop(ck)  # most recently used last
+        uris.append(cache[ck])
     while len(cache) > FRAME_SETS_KEPT:
         cache.pop(next(iter(cache)))
     return uris
@@ -223,16 +229,18 @@ def time_viewer(key, times, frames, signature, *, panel_titles=None, caption=Non
     Date viewer for one or more maps that change over time (shared slider, play button).
 
     times:        list of Timestamps (forecast times)
-    frames:       callable(i) -> matplotlib Figure for time index i, or a list of such
-                  callables to show several maps side by side
+    frames:       callable(i) -> matplotlib Figure for time index i, or a list of panels to show
+                  several maps side by side. A panel is a callable, or (callable, shared_signature)
+                  for maps that other viewers show as well (drawn only once).
     signature:    identifies the content; the maps are only re-drawn when it changes
-    panel_titles: optional titles above the maps (one per callable)
-    export:       optional list of (title, meta) per panel, offered in "Save plots as PDF"
-                  (one PDF page per time)
+    panel_titles: optional titles above the maps (one per panel)
+    export:       optional list with (title, meta) or None per panel, offered in "Save plots as PDF"
+                  (one PDF page per time, drawn as vector graphics)
     """
-    frame_fns = frames if isinstance(frames, (list, tuple)) else [frames]
-    titles = list(panel_titles or [None] * len(frame_fns))
-    uris = _render_frames(key, signature, len(times), frame_fns)
+    panels = [f if isinstance(f, tuple) else (f, None)
+              for f in (frames if isinstance(frames, list) else [frames])]
+    titles = list(panel_titles or [None] * len(panels))
+    uris = _render_frames(key, signature, len(times), panels)
     labels = [time_label(t) for t in times]
     player_key = f"{key}_player"
     try:
@@ -250,5 +258,11 @@ def time_viewer(key, times, frames, signature, *, panel_titles=None, caption=Non
         st.download_button("Download as GIF", data=lambda: make_gif(uris), file_name=f"{key}.gif",
                            mime="image/gif", key=f"{key}_gif", icon=":material/download:",
                            help="An animation of all times (several maps side by side).")
-    for k, (title, meta) in enumerate(export or []):
-        export_pdf.register(f"{key}_{k}", title, list(zip(labels, uris[k])), meta)
+    for k, entry in enumerate(export or []):
+        if entry is None:
+            continue
+        title, meta = entry
+        draw = panels[k][0]
+        export_pdf.register(f"{key}_{k}", title, [(label, lambda i=i, draw=draw: draw(i))
+                                                  for i, label in enumerate(labels)],
+                            meta, (signature, panels[k][1], k))

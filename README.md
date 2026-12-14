@@ -242,7 +242,7 @@ Important notes:
 * Loads latent representations
 * Identifies top activated channels
 * Visualises global activations
-* Time series: activation in the region over time, channel persistence (static vs dynamic channels) and channel–ERA5 correlation
+* Time series: activation in the region over time and channel–ERA5 correlation
 
 ### Step 4 — Cosine Similarity
 
@@ -267,16 +267,16 @@ Important notes:
 
 * Flick through latent channels and processor steps
 * Click a point to see its activation across processor steps and its most active channels
-* Optionally show a weather field (ERA5) on the clickable map and next to the channel, at the initialisation,
+* Optionally show a meteorological field (ERA5) on the clickable map and next to the channel and the PCA maps, at the initialisation,
   at the forecast time or as the 6-hour change
 * PCA on the globe or a clicked region, and embeddings
-* Time series: the channel over time, correlation with ERA5 variables, static vs dynamic score, PCA over time
+* Time series: the channel over time, correlation with ERA5 variables, PCA over time
 
 ### Time Series
 
 * Step through the times with the slider (or the ← → keys) or press play; the colour scale is the same for all times
 * The maps of all times are drawn once (with a progress bar) and then played back in the browser, so playing
-  and flicking are smooth; several maps (e.g. a channel and a weather field) share one slider
+  and flicking are smooth; several maps (e.g. a channel and a meteorological field) share one slider
 * **Analyse this time on its own** opens the time shown in single-time mode
 * **Download as GIF** saves an animation
 
@@ -290,9 +290,9 @@ forecast; every ERA5 map says whether it shows the initialisation, the forecast 
 
 ## Output
 
-* **Save plots as PDF** (bottom of the page): pick any of the plots on the page; each gets its own page
-  together with the settings used to make it (model, times, region, channel, processor step, ...).
-  Date viewers give one page per time.
+* **Save plots as PDF** (bottom of the page): pick any of the plots on the page; each gets its own page as
+  vector graphics, together with the settings used to make it (model, times, region, channel, processor
+  step, ...). Date viewers give one page per time.
 * **Paper figure**: multi-panel figures in the style of the publication, as PNG or PDF.
 * Time series can be saved as GIF animations.
 * **Shareable links**: the web address of the page always contains the current settings; copy it (or use

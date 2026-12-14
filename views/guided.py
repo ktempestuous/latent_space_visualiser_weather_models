@@ -39,7 +39,7 @@ from ui_components import (
 )
 from views.embedding_view import embedding_section
 from views.paper_figure import paper_figure_section, pc_title
-from views.series_tools import correlation_section, eof_section, era5_series, persistence_section, tracking_section
+from views.series_tools import correlation_section, eof_section, era5_series, tracking_section
 
 DEFAULT_VARIABLE = ("geopot", 500.0)  # 500 hPa geopotential, as in the paper
 
@@ -151,7 +151,7 @@ def _step2(ctx):
 
     units = f" [{pair['units']}]" if pair["units"] else ""
     sig = (cfg["key"], str(t), var, level, lat0, lon0, radius, style)
-    meta = {"Weather variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
+    meta = {"Meteorological variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
 
     col1, col2 = st.columns(2)
     with col1:
@@ -440,7 +440,7 @@ def _step2_series(ctx):
     vl_fit = series_vlim(era["fit"], centred=False) if fixed else None
     vl_res = series_vlim(era["residual"], centred=True) if fixed else None
     sig = (series["id"], var, level, lat0, lon0, radius, style, fixed)
-    meta = {"Weather variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
+    meta = {"Meteorological variable": f"ERA5 {var}{lvl}", **region_meta(lat0, lon0, radius, len(region))}
     st.markdown("### The weather over time")
     viewer_hint()
     time_viewer("tv_era", times, [
@@ -538,8 +538,6 @@ def _step3_series(ctx, region):
         (ss["step3_signature"], ch, style, fixed),
         export=[(f"Latent channel {ch} (P = {series['step']}) over time", {**meta, "Channel": ch})])
 
-    st.divider()
-    persistence_section(ctx, top, latent_region, key="pers")
     st.divider()
     region_meta = ss.get("export_meta_region", {})
     default_var = (region_meta.get("selected_var", "geopot"), region_meta.get("selected_level_value"))

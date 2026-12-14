@@ -59,8 +59,6 @@ GLOSSARY = """
 - **Embedding** – a 2-D picture of high-dimensional data where similar points are placed close
   together (t-SNE, UMAP, TriMap, PaCMAP).
 - **Cluster** – a group of mesh nodes whose latent vectors are similar to each other.
-- **Static vs dynamic channel** – a static channel looks the same at every time (it mostly encodes
-  geography, e.g. land/sea); a dynamic channel changes from time to time, following the weather.
 """
 
 SECTIONS = {
@@ -122,7 +120,7 @@ SECTIONS = {
 - The top channels are ranked at the first time, or over the whole series (your choice).
 - **Line plot:** each top channel's activation in the region at every forecast time.
 - **Channel maps over time:** one channel on the globe, in the date viewer.
-- **Channel persistence** and **channel–ERA5 correlation** below look at the same channels in more detail.
+- **Channel–ERA5 correlation** below shows which meteorological variable each channel follows.
 """,
     },
     # ---------------- Channel explorer ----------------
@@ -132,9 +130,8 @@ SECTIONS = {
 - Move the **channel slider** to flick through channels, or type a number.
 - **Click on the map** to inspect a point: you get that node's activation across processor steps (or over time)
   and its most active channels there. Click a row of that table to show the channel.
-- **Weather field** (sidebar): shows a meteorological variable on the clickable map and next to the channel map,
-  so you can compare them. You choose whether it shows the initialisation, the forecast time or the 6-hour change.
-- Colours: orange and purple are opposite signs; white is close to zero.
+- **Meteorological field** (sidebar): shows a meteorological variable on the clickable map and next to the channel
+  map, so you can compare them. You choose whether it shows the initialisation, the forecast time or the 6-hour change.
 """,
     },
     "explorer_pca": {
@@ -182,30 +179,18 @@ SECTIONS = {
 """,
     },
     "series_correlation": {
-        "what": "Which meteorological variable does a latent channel follow? Correlation over time at every location.",
+        "what": r"""Which meteorological variable does a latent channel follow? At every mesh node, the app computes
+the correlation over the selected times between the channel's value $a_t$ and the meteorological variable $x_t$ at
+the nearest grid point (at the forecast time, or its 6-hour change):
+
+$$r = \frac{\sum_t (a_t - \bar{a})\,(x_t - \bar{x})}{\sqrt{\sum_t (a_t - \bar{a})^2}\;\sqrt{\sum_t (x_t - \bar{x})^2}}$$
+
+where $\bar{a}$ and $\bar{x}$ are the averages over the times (Pearson correlation). $r = +1$: the two rise and fall
+together; $r = -1$: one rises when the other falls; $r = 0$: no linear relation.""",
         "how": """
-- At every mesh node, the channel's values over time are correlated with the meteorological variable at the nearest grid point.
 - **Red/blue** = positive/negative correlation. Values near ±1 mean the channel closely follows the variable there.
 - The ranking table compares several variables and levels inside your region.
 - Needs several timesteps to be meaningful.
-""",
-    },
-    "series_persistence": {
-        "what": "Does a channel stay the same over time, or does it change with the weather? A channel whose map "
-                "looks the same at every time is **static**: it most likely encodes something fixed, such as land "
-                "and sea, mountains or the climate of a region. A channel whose map changes from time to time is "
-                "**dynamic**: it most likely follows the weather.",
-        "how": """
-- **Dynamic score** (bar chart and table) – for one channel:
-  *how much it changes over time at a typical place* ÷ *how much it differs between places at a typical time*.
-  - **Close to 0 → static:** the map hardly changes between the times (e.g. a channel that always marks the Sahara).
-  - **Around 1 or more → dynamic:** the map changes over time as much as it differs across the globe
-    (e.g. a channel that follows a moving trough).
-  - In the table, *static* / *dynamic* mean a score below half / above 1.5 × the median of all 512 channels.
-- **Rank over time** (guided mode only) – one row per top channel, one column per time; the colour is the
-  channel's rank in your region (1 = most active). A row that keeps its colour means the channel is
-  **persistently** important in the region; changing colours mean its importance comes and goes with the weather.
-- Persistence needs several times: the more times (and the longer the period), the more reliable the scores.
 """,
     },
     # ---------------- Export ----------------
@@ -221,12 +206,16 @@ SECTIONS = {
 """,
     },
     "export_pdf": {
-        "what": "Pick the plots you want to keep and download them as one PDF. Each plot gets its own page, "
-                "together with the settings used to make it (model, times, region, channel, ...). "
-                "For figures in the publication style, use **Paper figure** above instead.",
+        "what": "Pick the plots you want to keep, press **Create PDF**, then **Download PDF**. Each plot gets its "
+                "own page as vector graphics (sharp at any zoom), together with the settings used to make it "
+                "(model, times, region, channel, ...). For figures in the publication style, use "
+                "**Paper figure** above instead.",
         "how": """
 - Every plot currently on the page is listed, in the order shown. Click a name to include it, click it again to remove it.
 - A date viewer (time series) gives one page per time.
+- Creating the PDF draws the plots again, which takes a moment for many pages.
+- Only gridded ERA5 fields and colour-bar gradients are stored as images (at high resolution); lines, markers,
+  coastlines and text are vector graphics.
 """,
     },
     "share": {

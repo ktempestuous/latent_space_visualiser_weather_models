@@ -8,6 +8,8 @@
 
 import base64
 import io
+import json
+from functools import lru_cache
 from urllib.parse import urlencode
 
 import folium
@@ -20,7 +22,7 @@ from PIL import Image
 from streamlit_folium import st_folium
 
 import export_pdf
-from analysis import KM_PER_DEG, nodes_within_radius
+from analysis import KM_PER_DEG, geodesic_circle, nodes_within_radius
 from explanations import SECTIONS, TOOLTIPS
 from plotting import CENTRED, CMAPS, _regular_grid_image, fig_to_png
 
@@ -169,7 +171,7 @@ def show_figure(key, signature, build, *, title=None, meta=None, export=True, ca
     png = cache[key][1]
     st.image(png, caption=caption, width="stretch")
     if export:
-        export_pdf.register(key, title or caption or key, [(None, png)], meta)
+        export_pdf.register(key, title or caption or key, [(None, build)], meta, signature)
     return png
 
 
@@ -186,7 +188,7 @@ def _set_export_choice(value):
 
 
 def export_section(common_meta, file_stem="latent_space_plots"):
-    """Bottom of the page: pick plots and download them as a PDF with their settings."""
+    """Bottom of the page: pick plots and save them as a PDF (vector graphics) with their settings."""
     ss = st.session_state
     section("Save plots as PDF", "export_pdf")
     available = export_pdf.items()
@@ -197,7 +199,7 @@ def export_section(common_meta, file_stem="latent_space_plots"):
     ss["export_choice"] = [k for k in ss.get("export_choice") or [] if k in available]
 
     def label(k):
-        n = len(available[k]["images"])
+        n = len(available[k]["pages"])
         return available[k]["title"] + (f" · {n} times" if n > 1 else "")
 
     c1, c2, _ = st.columns([1, 1, 5])
@@ -205,14 +207,27 @@ def export_section(common_meta, file_stem="latent_space_plots"):
     c2.button("Clear", key="export_none", on_click=_set_export_choice, args=([],), width="stretch")
     chosen = st.pills("Plots to include (click to select)", options, selection_mode="multi", format_func=label,
                       key="export_choice")
-    chosen_items = [available[k] for k in chosen or []]
-    pages = sum(len(item["images"]) for item in chosen_items)
-    st.download_button(
-        f"Download PDF ({pages} plot page{'s' if pages != 1 else ''})" if chosen_items else "Download PDF",
-        data=lambda: export_pdf.build_pdf(chosen_items, common_meta),
-        file_name=f"{file_stem}.pdf", mime="application/pdf", type="primary", disabled=not chosen_items,
-        key="export_download", icon=":material/picture_as_pdf:",
-    )
+    chosen = list(chosen or [])
+    chosen_items = [available[k] for k in chosen]
+    pages = sum(len(item["pages"]) for item in chosen_items)
+    signature = repr(([(k, available[k]["signature"]) for k in chosen], common_meta))
+
+    c_make, c_get = st.columns([1, 2])
+    if c_make.button(f"Create PDF ({pages} plot page{'s' if pages != 1 else ''})" if chosen else "Create PDF",
+                     key="export_create", type="primary", disabled=not chosen, icon=":material/picture_as_pdf:",
+                     help="Draws the chosen plots again as vector graphics (sharp at any zoom)."):
+        bar = st.progress(0.0, text="Drawing the plots as vector graphics...")
+        pdf = export_pdf.build_pdf(chosen_items, common_meta, progress=lambda done, total: bar.progress(
+            done / total, text=f"Drawing the plots as vector graphics... {done}/{total}"))
+        bar.empty()
+        ss["_export_pdf"] = (signature, pdf)
+    ready = ss.get("_export_pdf")
+    if ready and ready[0] == signature:
+        c_get.download_button(f"Download PDF ({len(ready[1]) / 1e6:.1f} MB)", ready[1], file_name=f"{file_stem}.pdf",
+                              mime="application/pdf", key="export_download", icon=":material/download:",
+                              on_click="ignore")
+    elif ready and chosen:
+        c_get.caption("The plots or the selection changed – press **Create PDF** again.")
 
 
 # =========================================================
@@ -249,20 +264,36 @@ def single_time_picker(all_times, key="flt", container=None):
 # Clickable map picker
 # =========================================================
 
-MERCATOR_LAT_LIMIT = 85.0
+DEFAULT_POINT = (48.15, 11.58)  # LMU Munich: default centre of the clickable maps
+MAP_VIEW = [[-78.0, -180.0], [84.0, 180.0]]  # area shown when the map opens (one copy of the globe)
+MAP_OCEAN, MAP_LAND, MAP_LINES = "#DCE5EA", "#F6F5F1", "#8A918C"
 
 
-def _field_overlay_url(data, lat, lon, kind):
-    """Colour a lat/lon field and reproject its rows to Web Mercator for a Leaflet overlay."""
+@lru_cache(maxsize=1)
+def _base_map_geojson():
+    """Natural Earth land and country borders (110m, as on the plots) as GeoJSON, coordinates rounded."""
+    import cartopy.io.shapereader as shpreader
+    from shapely.geometry import mapping
+
+    def collection(path, tolerance):
+        features = []
+        for geom in shpreader.Reader(path).geometries():
+            geom = geom.simplify(tolerance, preserve_topology=True)
+            features.append({"type": "Feature", "properties": {},
+                             "geometry": json.loads(json.dumps(mapping(geom)),
+                                                    parse_float=lambda v: round(float(v), 2))})
+        return {"type": "FeatureCollection", "features": features}
+
+    land = collection(shpreader.natural_earth("110m", "physical", "land"), 0.05)
+    borders = collection(shpreader.natural_earth("110m", "cultural", "admin_0_boundary_lines_land"), 0.05)
+    return land, borders
+
+
+def _field_overlay(data, lat, lon, kind):
+    """Coloured lat/lon field as a PNG data URI and its [[south, west], [north, east]] bounds."""
     image, extent = _regular_grid_image(data, lat, lon)
     step = max(1, image.shape[1] // 720)  # keep the overlay light
     image = image[::step, ::step]
-    n_rows = image.shape[0]
-    src_lat = np.linspace(extent[3], extent[2], n_rows)  # descending
-    y_max = np.log(np.tan(np.pi / 4 + np.radians(MERCATOR_LAT_LIMIT) / 2))
-    target_lat = np.degrees(np.arctan(np.sinh(np.linspace(y_max, -y_max, n_rows))))
-    rows = np.clip(np.searchsorted(-src_lat, -target_lat), 0, n_rows - 1)
-    image = image[rows]
     cmap = plt.get_cmap(CMAPS.get(kind, "viridis"))
     if kind in CENTRED:
         vmax = float(np.nanmax(np.abs(image))) or 1.0
@@ -272,7 +303,17 @@ def _field_overlay_url(data, lat, lon, kind):
     rgba = (cmap(norm(image)) * 255).astype(np.uint8)
     buf = io.BytesIO()
     Image.fromarray(rgba).save(buf, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    return url, [[extent[2], extent[0]], [extent[3], extent[1]]]
+
+
+def _line_segments(lats, lons):
+    """Split a lat/lon line where it crosses the dateline, so it is not drawn across the whole map."""
+    lons = ((np.asarray(lons, dtype=float) + 180) % 360) - 180
+    lats = np.asarray(lats, dtype=float)
+    breaks = np.where(np.abs(np.diff(lons)) > 180)[0] + 1
+    return [list(zip(la.tolist(), lo.tolist())) for la, lo in zip(np.split(lats, breaks), np.split(lons, breaks))
+            if len(la) > 1]
 
 
 def _apply_map_click(key):
@@ -285,7 +326,7 @@ def _apply_map_click(key):
 
 
 def map_picker(mesh_lat, mesh_lon, *, key="overlay", field=None, field_kind="field", field_label=None,
-               show_radius=True, default=(0.0, 0.0, 2.0), height=430):
+               show_radius=True, default=(*DEFAULT_POINT, 2.0), height=430):
     """
     Folium map: click to set a point (and radius). Values live in
     st.session_state[f"{key}_lat"], [f"{key}_lon"], [f"{key}_radius"].
@@ -304,7 +345,7 @@ def map_picker(mesh_lat, mesh_lon, *, key="overlay", field=None, field_kind="fie
         if show_radius:
             st.slider("Radius (degrees)", 0.5, 30.0, step=0.01, key=rad_key, help=tip("radius"))
             st.caption(f"≈ {ss[rad_key] * KM_PER_DEG:,.0f} km")
-        show_field = field is not None and st.toggle("Show weather field on map", value=True,
+        show_field = field is not None and st.toggle("Show meteorological field on map", value=True,
                                                      key=f"{key}_show_field", help=tip("show_field"))
         if show_field and field_label:
             st.caption(f"Map colours: {field_label}")
@@ -321,21 +362,37 @@ def map_picker(mesh_lat, mesh_lon, *, key="overlay", field=None, field_kind="fie
         st.caption("Click on the map to move the centre.")
 
     with col_map:
-        m = folium.Map(location=[20, 0], zoom_start=1, min_zoom=1, tiles="Esri.WorldGrayCanvas",
-                       world_copy_jump=True)
+        # Plate carrée (as the plots), one copy of the globe, no web tiles: land and borders are drawn from
+        # Natural Earth, the meteorological field on top of them, the selection on top of everything.
+        m = folium.Map(location=[20, 0], zoom_start=1, tiles=None, crs="EPSG4326", max_bounds=True,
+                       min_lat=-90, max_lat=90, min_lon=-180, max_lon=180, world_copy_jump=False,
+                       zoom_snap=0.1, zoom_delta=0.5, attribution_control=False)
+        m.get_root().header.add_child(folium.Element(  # page colour around the globe (light or dark theme)
+            "<style>.leaflet-container { background: transparent !important; }</style>"))
+        folium.map.CustomPane("base", z_index=250).add_to(m)
+        folium.map.CustomPane("field", z_index=350).add_to(m)
+        land, borders = _base_map_geojson()
+        folium.Rectangle([[-90, -180], [90, 180]], stroke=False, fill=True, fill_color=MAP_OCEAN, fill_opacity=1,
+                         interactive=False, pane="base").add_to(m)
+        folium.GeoJson(land, pane="base", interactive=False, style_function=lambda _: {
+            "fillColor": MAP_LAND, "fillOpacity": 1, "color": MAP_LINES, "weight": 0.7}).add_to(m)
         if show_field:
-            folium.raster_layers.ImageOverlay(
-                image=_field_overlay_url(field["data"], field["lat"], field["lon"], field_kind),
-                bounds=[[-MERCATOR_LAT_LIMIT, -180], [MERCATOR_LAT_LIMIT, 180]],
-                opacity=0.55, interactive=False, zindex=1,
-            ).add_to(m)
+            url, bounds = _field_overlay(field["data"], field["lat"], field["lon"], field_kind)
+            folium.raster_layers.ImageOverlay(image=url, bounds=bounds, opacity=0.6, interactive=False,
+                                              pane="field").add_to(m)
+        folium.GeoJson(borders, interactive=False, style_function=lambda _: {
+            "color": MAP_LINES, "weight": 0.5, "opacity": 0.8}).add_to(m)
+        m.fit_bounds(MAP_VIEW)
+
         fg = folium.FeatureGroup(name="selection")
         if show_radius:
-            folium.Circle([lat0, lon0], radius=radius * KM_PER_DEG * 1000, color="black", weight=2,
-                          fill=True, fill_opacity=0.08).add_to(fg)
+            # the same geodesic circle that selects the nodes (and is drawn on the plots)
+            for seg in _line_segments(*geodesic_circle(lat0, lon0, radius)):
+                folium.PolyLine(seg, color="white", weight=4, interactive=False).add_to(fg)
+                folium.PolyLine(seg, color="black", weight=2, interactive=False).add_to(fg)
             for i in region[:3000]:
                 folium.CircleMarker([float(mesh_lat[i]), float(mesh_lon[i])], radius=2, color="#5E7F65",
-                                    fill=True, fill_opacity=1, weight=0).add_to(fg)
+                                    fill=True, fill_opacity=1, weight=0, interactive=False).add_to(fg)
         # Drawn as vector circles (no marker image that could fail to load and show "?")
         folium.CircleMarker([lat0, lon0], radius=7, color="white", weight=3, fill=True, fill_color="#1C241D",
                             fill_opacity=1, tooltip=f"{lat0:.2f}°, {lon0:.2f}°").add_to(fg)

@@ -23,17 +23,26 @@ def _webp_uri(color):
     return "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def test_pdf_has_cover_and_one_page_per_image():
+def test_pdf_pages_are_vector_graphics():
+    from plotting import plot_lines
+    lat = np.linspace(-80, 80, 300)
+    lon = np.linspace(-170, 170, 300)
     chosen = [
-        {"title": "Latent channel 464 (P = 16)", "images": [(None, _png("red"))],
-         "meta": {"Channel": 464, "Processor step (P)": 16}},
-        {"title": "Channel over time", "images": [("Forecast time 2016-03-09 18 UTC", _webp_uri("blue")),
-                                                  ("Forecast time 2016-03-10 06 UTC", _webp_uri("green"))],
-         "meta": {"Channel": 360}},
+        {"title": "Channel 464 at the clicked point", "meta": {"Channel": 464, "Processor step (P)": 16},
+         "pages": [(None, lambda: plot_lines([0, 1, 2], {"a": [1, 3, 2]}))]},
+        {"title": "Latent channel 360 over time", "meta": {"Channel": 360},
+         "pages": [(f"Forecast time 2016-03-0{d} 18 UTC",
+                    lambda d=d: plot_map(np.sin(np.radians(lat * d)), lat, lon, kind="channel", style="paper"))
+                   for d in (8, 9)]},
     ]
-    pdf = build_pdf(chosen, {"Model": "GraphCast small", "Translator": "on"})
+    done = []
+    pdf = build_pdf(chosen, {"Model": "GraphCast small", "Translator": "on"}, progress=lambda d, n: done.append(d))
     assert pdf.startswith(b"%PDF")
     assert len(re.findall(rb"/Type\s*/Page\b", pdf)) == 1 + 1 + 2
+    assert done == [1, 2, 3]
+    # everything is vector graphics except the colour-bar gradients (one small image per map)
+    sizes = [(int(w), int(h)) for w, h in re.findall(rb"/Subtype /Image /Width (\d+) /Height (\d+)", pdf)]
+    assert len(sizes) == 2 and all(w < 100 for w, h in sizes)
 
 
 def test_gif_places_panels_side_by_side():

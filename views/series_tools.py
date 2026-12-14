@@ -1,7 +1,7 @@
 # views/series_tools.py
 #
 # Time-series analysis sections shared by the guided workflow and the channel
-# explorer: ERA5 series, channel persistence, channel-ERA5 correlation,
+# explorer: ERA5 series, channel-ERA5 correlation,
 # EOF-style PCA and feature tracking.
 
 import numpy as np
@@ -10,7 +10,6 @@ import streamlit as st
 
 from analysis import (
     COSINE_REFERENCES,
-    channel_ranks,
     eof_pca,
     era5_at_nodes,
     nearest_node,
@@ -18,13 +17,12 @@ from analysis import (
     pca_loadings_table,
     pearson_over_time,
     reference_vector,
-    static_dynamic_scores,
     track_feature,
     variable_ranking,
 )
 from data_loading import era5_to_mesh_index, load_era5_field, load_era5_series
 from explanations import LOADINGS_CAPTION
-from plotting import plot_channel_scores, plot_heatmap, plot_lines, plot_map
+from plotting import plot_lines, plot_map
 from time_player import time_viewer
 from ui_components import explain, series_vlim, show_figure, tip, viewer_hint
 
@@ -103,56 +101,8 @@ def _pick_variable(era5_vars, key, default=("geopot", 500.0)):
     options = available_variable_options(era5_vars)
     if ss.get(key) not in options:
         ss[key] = default if default in options else options[0]
-    return st.selectbox("Weather variable", options, format_func=lambda o: var_label(*o), key=key,
+    return st.selectbox("Meteorological variable", options, format_func=lambda o: var_label(*o), key=key,
                         help=tip("variable"))
-
-
-# =========================================================
-# Channel persistence (static vs dynamic)
-# =========================================================
-
-def dynamic_scores(ctx):
-    """Static/dynamic score of every channel for the loaded series (cached)."""
-    ss = st.session_state
-    series = ctx["series"]
-    if ss.get("_dyn_scores", (None,))[0] != series["id"]:
-        with st.spinner("Computing how much every channel changes over time..."):
-            ss["_dyn_scores"] = (series["id"], static_dynamic_scores(series["latents"]))
-    return ss["_dyn_scores"][1]
-
-
-def persistence_section(ctx, channels, latent_region=None, key="pers"):
-    """Rank heatmap (if a region is given) and static/dynamic scores of the channels."""
-    style, series = ctx["style"], ctx["series"]
-    times = series["times"]
-    st.markdown("### Channel persistence")
-    explain("series_persistence")
-    channels = [int(c) for c in channels]
-    meta = {"Channels": ", ".join(map(str, channels))}
-    if latent_region is not None:
-        ranks = channel_ranks(latent_region, channels)
-        st.markdown("**Rank over time** – is each top channel persistently important in your region?")
-        show_figure(f"fig_series_{key}_ranks", (series["id"], tuple(channels), latent_region.shape, style),
-                    lambda: plot_heatmap(ranks, [f"Ch {c}" for c in channels], [f"{t:%m-%d %H}" for t in times],
-                                         style=style, title="Rank of each top channel in the region (1 = most active)",
-                                         cbar_label="rank", figsize=(11, 0.45 * len(channels) + 2), dpi=ctx["dpi"]),
-                    title="Channel persistence: rank of each top channel in the region over time", meta=meta)
-    scores = dynamic_scores(ctx)
-    values = scores["Dynamic score"].to_numpy()
-    st.markdown("**Static or dynamic?** – the dynamic score of all 512 channels (selected channels highlighted)")
-    show_figure(f"fig_series_{key}_scores", (series["id"], tuple(channels), style), lambda: plot_channel_scores(
-        values, channels, style=style, ylabel="dynamic score (time / space variation)",
-        title="Static (low) vs dynamic (high) channels – highlighted: selected channels", dpi=ctx["dpi"]),
-        title="Channel persistence: dynamic score of every channel", meta=meta)
-    median = np.nanmedian(values)
-    table = scores.loc[channels, ["Channel", "Dynamic score", "Temporal std", "Spatial std"]].copy()
-    table["Type"] = np.where(table["Dynamic score"] < 0.5 * median, "static",
-                             np.where(table["Dynamic score"] > 1.5 * median, "dynamic", "intermediate"))
-    st.dataframe(table.round(3), hide_index=True)
-    st.caption(f"Dynamic score = change over time ÷ difference between places. 'static' / 'dynamic' = score below "
-               f"half / above 1.5 × the median of all 512 channels ({median:.3f}).")
-    with st.expander("All 512 channels"):
-        st.dataframe(scores.sort_values("Dynamic score").round(4), hide_index=True, height=300)
 
 
 # =========================================================
@@ -188,7 +138,7 @@ def correlation_section(ctx, channels, region=None, circle=None, key="corr", def
                                  figsize=ctx["figsize"], dpi=ctx["dpi"]),
                 title=f"Correlation over time: channel {ch} vs ERA5 {var_label(var, level)}"
                       + (" (6-hour change)" if kind == "residual" else ""),
-                meta={"Channel": ch, "Weather variable": f"ERA5 {var_label(var, level)}",
+                meta={"Channel": ch, "Meteorological variable": f"ERA5 {var_label(var, level)}",
                       "Correlated with": CORRELATE_WITH[kind]})
     if region is not None and len(region):
         st.caption(f"Mean r in the region: {np.nanmean(r[region]):+.2f} · mean |r|: {np.nanmean(np.abs(r[region])):.2f}")
@@ -227,8 +177,12 @@ def correlation_section(ctx, channels, region=None, circle=None, key="corr", def
 # EOF-style PCA over time
 # =========================================================
 
-def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_meta=None):
-    """PCA fitted on all selected times together (EOF analysis). The caller shows the section explanation."""
+def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_meta=None, extra_panels=None):
+    """
+    PCA fitted on all selected times together (EOF analysis). The caller shows the section explanation.
+    extra_panels: optional list of (panel, title) shown next to the PC maps in the date viewer,
+    e.g. the meteorological field (a panel as accepted by time_viewer).
+    """
     ss = st.session_state
     style, series = ctx["style"], ctx["series"]
     times, latents = series["times"], series["latents"]
@@ -276,12 +230,19 @@ def eof_section(ctx, fit_nodes=None, circle=None, region=None, key="eof", where_
     pc = st.selectbox("PC shown on the map", pcs, format_func=lambda i: f"PC{i}", key=f"{key}_map_pc")
     vl = series_vlim(scores[:, :, pc], centred=True) if ss.get("series_fixed_scale", True) else None
     viewer_hint()
-    time_viewer(f"tv_{key}", times, lambda i: plot_map(
+    panels = [lambda i: plot_map(
         scores[i, :, pc], ctx["mesh_lat"], ctx["mesh_lon"], kind="pca", style=style,
         title=f"PC{pc} · forecast {times[i]:%Y-%m-%d %H} UTC", circle=circle, region_nodes=region, vlim=vl,
-        cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"]), (result["signature"], pc, style, vl),
-        export=[(f"PC {pc} map over time (PCA over time)",
-                 {"Principal component": f"PC{pc}", **pc_summary(pca, pc), **base_meta})])
+        cbar_label="PC score", figsize=ctx["figsize"], dpi=ctx["dpi"])]
+    titles = [f"PC{pc} (PCA over time)"]
+    export = [(f"PC {pc} map over time (PCA over time)",
+               {"Principal component": f"PC{pc}", **pc_summary(pca, pc), **base_meta})]
+    for panel, title in extra_panels or []:
+        panels.append(panel)
+        titles.append(title)
+        export.append(None)  # already offered in the PDF list by the viewer above
+    time_viewer(f"tv_{key}", times, panels, (result["signature"], pc, style, vl),
+                panel_titles=titles if extra_panels else None, export=export)
     st.markdown("**Channels that make up each principal component**")
     st.dataframe(result["loadings"], hide_index=True)
     st.caption(LOADINGS_CAPTION)

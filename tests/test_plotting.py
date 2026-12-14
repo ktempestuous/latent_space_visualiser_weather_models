@@ -26,7 +26,5 @@ def test_other_plots():
     rng = np.random.default_rng(0)
     assert pl.fig_to_png(pl.plot_lines([0, 1, 2], {"a": [1, 2, 3]})).startswith(PNG)
     assert pl.fig_to_png(pl.plot_histograms({"a": rng.normal(size=50)})).startswith(PNG)
-    assert pl.fig_to_png(pl.plot_heatmap(np.arange(6).reshape(2, 3), ["a", "b"], ["x", "y", "z"])).startswith(PNG)
-    assert pl.fig_to_png(pl.plot_channel_scores(rng.random(20), [3])).startswith(PNG)
     Y = rng.normal(size=(50, 2)); labels = rng.integers(0, 3, 50)
     assert pl.fig_to_png(pl.plot_embedding_grid({"A": (Y, ""), "B": (Y, "")}, labels)).startswith(PNG)

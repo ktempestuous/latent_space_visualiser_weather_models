@@ -216,7 +216,7 @@ def era5_at_nodes(fields, lat_idx, lon_idx):
 
 def variable_ranking(channel_region, era5_region_by_var):
     """
-    How closely a channel follows each weather variable inside a region.
+    How closely a channel follows each meteorological variable inside a region.
     channel_region: (times, region nodes); era5_region_by_var: {label: (times, region nodes)}
     Returns DataFrame sorted by mean |r|.
     """
@@ -226,40 +226,3 @@ def variable_ranking(channel_region, era5_region_by_var):
         rows.append({"Variable": label, "mean |r| in region": np.nanmean(np.abs(r)),
                      "mean r in region": np.nanmean(r)})
     return pd.DataFrame(rows).sort_values("mean |r| in region", ascending=False).reset_index(drop=True)
-
-
-def channel_ranks(latent_region, channels):
-    """
-    Rank (1 = most active) of selected channels among all channels at every time,
-    by maximum |activation| in the region. latent_region (times, region nodes, D) -> (len(channels), times).
-    """
-    abs_max = np.abs(latent_region).max(axis=1)                  # (times, D)
-    order = np.argsort(-abs_max, axis=1)                          # most active first
-    ranks = np.empty_like(order)
-    rows = np.arange(order.shape[0])[:, None]
-    ranks[rows, order] = np.arange(1, order.shape[1] + 1)[None, :]
-    return ranks[:, channels].T
-
-
-def static_dynamic_scores(latents):
-    """
-    For every channel: variation over time (averaged over nodes) divided by variation
-    across the globe (averaged over times). Low = static (geography), high = dynamic (weather).
-    latents: (times, nodes, D). Computed in one pass over time to save memory.
-    """
-    n_times = latents.shape[0]
-    mean = np.zeros(latents.shape[1:], dtype=np.float64)
-    m2 = np.zeros(latents.shape[1:], dtype=np.float64)
-    spatial = np.zeros(latents.shape[2], dtype=np.float64)
-    for t in range(n_times):
-        x = latents[t].astype(np.float64)
-        spatial += x.std(axis=0)
-        delta = x - mean
-        mean += delta / (t + 1)
-        m2 += delta * (x - mean)
-    temporal = np.sqrt(m2 / max(n_times, 1)).mean(axis=0)
-    spatial /= n_times
-    with np.errstate(invalid="ignore", divide="ignore"):
-        score = np.where(spatial > 0, temporal / spatial, np.nan)
-    return pd.DataFrame({"Channel": np.arange(latents.shape[2]), "Temporal std": temporal,
-                         "Spatial std": spatial, "Dynamic score": score})

@@ -39,11 +39,6 @@ def test_time_series_analyses():
     rng = np.random.default_rng(0)
     a = rng.normal(size=(30, 4))
     np.testing.assert_allclose(an.pearson_over_time(a, 3 * a + 1), 1.0)
-    L = rng.normal(size=(4, 6, 10)); L[:, :, 3] *= 10
-    assert an.channel_ranks(L, [3])[0].tolist() == [1, 1, 1, 1]
-    X = np.zeros((20, 50, 2)); X[:, :, 0] = rng.normal(size=50); X[:, :, 1] = rng.normal(size=(20, 50))
-    scores = an.static_dynamic_scores(X)["Dynamic score"].to_numpy()
-    assert scores[0] < 1e-6 < 0.5 < scores[1]
 
 
 def test_feature_tracking_follows_moving_feature():
