@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo-light.png" alt="Logo: an open box with clouds rising out of it" width="240">
+  </picture>
+</p>
+
 # AI Weather Model Latent Space Visualiser
 
 ## Overview
@@ -103,6 +110,7 @@ If you want to modify parameters, add new models, or adapt the data loading, the
 | `time_player.py` | Date viewer for time series: the maps are drawn once and played back in the browser |
 | `export_pdf.py` | Builds the PDF of the chosen plots, each with the settings used to make it |
 | `explanations.py` | All explanatory texts and tooltips shown in the app |
+| `assets/` | Logo in a light and a dark version (`logo-*.png`) and square icons (`icon-*.png`) for the browser tab |
 | `views/guided.py`, `views/explorer.py` | The two ways of exploring; `views/series_tools.py` and `views/embedding_view.py` are shared sections |
 
 ### Adding a New Model

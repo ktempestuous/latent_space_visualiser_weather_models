@@ -3,9 +3,24 @@
 # Page setup, top control bar, the shared sidebar data panel (Step 1) and the
 # hand-off to the chosen view (views/guided.py, views/explorer.py).
 
+from pathlib import Path
+
 import streamlit as st
 
-st.set_page_config(page_title="AI weather model latent space visualiser", layout="wide")
+ASSETS = Path(__file__).parent / "assets"
+
+
+def logo_file(kind):
+    """assets/<kind>-dark.png or <kind>-light.png ("logo" or "icon"), matching the active light/dark theme.
+    Streamlit reports the theme on every rerun, so after a theme switch the logo follows at the next click."""
+    theme = "dark" if st.context.theme.type == "dark" else "light"
+    return str(ASSETS / f"{kind}-{theme}.png")
+
+
+st.set_page_config(page_title="AI weather model latent space visualiser", page_icon=logo_file("icon"), layout="wide")
+
+import base64  # noqa: E402
+import io  # noqa: E402
 
 from PIL import Image  # noqa: E402
 
@@ -43,9 +58,21 @@ VIEWS = {"guided": guided, "explorer": explorer}
 
 Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
 
+
+@st.cache_data(show_spinner=False)
+def image_data_uri(path, height_px):
+    """A small PNG copy of an image as a data URI, to place it inside HTML (the logo beside the title)."""
+    with Image.open(path) as im:
+        im = im.resize((round(im.width * height_px / im.height), height_px), Image.LANCZOS)
+        buffer = io.BytesIO()
+        im.save(buffer, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
 # ---------------------------------------------------------
 # PAGE HEADER
 # ---------------------------------------------------------
+st.logo(logo_file("logo"), size="large", icon_image=logo_file("icon"))
 st.markdown(
     """
     <style>
@@ -67,7 +94,11 @@ st.markdown(
 )
 st.markdown(
     f"""
-    <h1 style='text-align: center; margin-bottom: 0.2rem;'>AI weather model latent space visualiser</h1>
+    <div style='display: flex; align-items: center; justify-content: center; gap: 1rem; flex-wrap: wrap;
+                margin-bottom: 0.2rem;'>
+        <img src='{image_data_uri(logo_file("logo"), 160)}' alt='' style='height: 5rem;'>
+        <h1 style='text-align: center; margin: 0; padding: 0;'>AI weather model latent space visualiser</h1>
+    </div>
     <p style='text-align: center; font-size: 1.15rem; opacity: 0.75; margin-top: 0;'>{APP_SUBTITLE}</p>
     """,
     unsafe_allow_html=True,

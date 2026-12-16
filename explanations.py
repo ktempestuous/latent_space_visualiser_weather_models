@@ -9,7 +9,7 @@
 APP_SUBTITLE = "Explore what AI weather models encode in their latent space"
 
 HOW_TO_USE = """
-**What is this tool?** AI weather models such as GraphCast, mostly consist of an encoder, which encodes the real atmospheric data into a *latent space*, a processor, which iterates on this latent data, and a decoder which brings it back to atmospheric variables we understand. This app lets you look inside the representations of the processor's latent space, and relate it to meteorological features.
+**What is this tool?** AI weather models mostly consist of an encoder, which encodes the real atmospheric data into a *latent space*, a processor, which iterates on this latent data, and a decoder which brings it back to atmospheric variables we understand. This app lets you look inside the representations of the processor's latent space, and relate it to meteorological features.
 
 **Two ways to explore** (switch at the top of the page):
 - **Guided region analysis** - click a region on the map, find the latent channels that are most
@@ -98,7 +98,7 @@ SECTIONS = {
 - A reference latent vector is taken from your region and compared with every mesh node.
 - **Green** = similar pattern (cosine similarity near +1), **purple** = opposite pattern (near −1),
   white = unrelated.
-- **Left:** only the top T channels are compared. **Right:** all 512 channels.
+- **Left:** only the top T channels are compared. **Right:** all channels.
 """,
     },
     "step5": {
@@ -165,7 +165,7 @@ SECTIONS = {
 **What is computed**
 1. **Fingerprint** – at the first time, the latent vector of your region: the list of channel values at one mesh
    node (the first node in the region, or the node nearest to the centre) or the average over the region
-   (*Reference vector*). It contains all 512 channels, or only the region's top channels (*Channels compared*).
+   (*Reference vector*). It contains all channels, or only the region's top channels (*Channels compared*).
 2. **Similarity maps** – at every time, the fingerprint is compared with the latent vector of every mesh node using
    the *cosine similarity*: it is +1 when the two vectors have the same pattern of channel values (whatever their
    strength), 0 when they are unrelated and −1 when the pattern is reversed. These are the maps in the date viewer:
@@ -258,7 +258,7 @@ together; $r = -1$: one rises when the other falls; $r = 0$: no linear relation.
 - **Forecast time** – the time you chose in the sidebar: the time the model forecasts. All dates and times in the
   app are forecast times unless stated otherwise.
 - **Initialisation** – 6 hours earlier: the latest weather state (ERA5) the model is given as input
-  (GraphCast also gets the state 6 hours before that).
+  (some models also get the state 6 hours before that).
 - **Latent maps** (channels, similarity, PCA, clusters) – the model's internal state while it computes this
   6-hour forecast, from the initialisation to the forecast time.
 - **ERA5 maps** – real weather data. Their titles and captions say whether they show the initialisation, the
@@ -267,7 +267,7 @@ together; $r = -1$: one rises when the other falls; $r = 0$: no linear relation.
     },
     "presets": {
         "what": "Set the time, region and settings of a case from the paper and load it; then follow the steps.",
-        "how": "Uses GraphCast small with T = 15 top channels, processor step P = 16 and C = 8 PCs, as in the paper.",
+        "how": "Uses the same model and settings as the paper: T = 15 top channels, processor step P = 16 and C = 8 PCs.",
     },
     # ---------------- Embeddings ----------------
     "embedding": {
